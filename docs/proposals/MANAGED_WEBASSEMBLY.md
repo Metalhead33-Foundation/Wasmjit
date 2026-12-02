@@ -1178,8 +1178,8 @@ the branch added, so the two are not confused:
 | Command | Result |
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
-| `./Test/WasmJit '[managed-container]'` | **277 assertions in 8 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
-| `./Test/WasmJit` | **23,688 assertions in 911 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `./Test/WasmJit '[managed-container]'` | **296 assertions in 9 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
+| `./Test/WasmJit` | **23,707 assertions in 912 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
 

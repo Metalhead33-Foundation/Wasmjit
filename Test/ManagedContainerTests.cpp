@@ -324,3 +324,57 @@ TEST_CASE("managed container: a nested component is its own container",
 	}
 	CHECK(nested > 0);
 }
+
+TEST_CASE("managed container: a mutated container is refused, never fatal",
+		"[managed-container]")
+{
+	Fixture fixture("component_export_surface");
+	const auto container = WASM::Managed::encodeComponent(fixture.component(), fixture.bytes());
+	REQUIRE(container.size() > 128);
+
+	// MWA-3's hostile-input seed: every single-byte flip and a truncation sweep.
+	// The property is precise rather than blanket: a flip **inside a chunk payload**
+	// is always refused (checksum, then representation hash), while a flip in
+	// padding or in an advisory note field may survive — those bytes are not part
+	// of the representation, and pretending otherwise would be the wrong assertion.
+	const WASM::Managed::ContainerReader reader(container);
+	std::vector<std::pair<std::size_t, std::size_t>> payloads;
+	for (const auto& chunk : reader.chunks())
+		payloads.push_back({ static_cast<std::size_t>(chunk.offset) + 16,
+				static_cast<std::size_t>(chunk.offset) + 16 + chunk.size });
+
+	std::size_t insideRejected = 0, insideAccepted = 0, outsideAccepted = 0;
+	for (std::size_t at = 0; at < container.size(); ++at) {
+		bool inside = false;
+		for (const auto& range : payloads)
+			inside = inside || (at >= range.first && at < range.second);
+		auto mutated = container;
+		mutated[at] ^= std::byte{0x01};
+		bool ok = false;
+		try {
+			const WASM::Managed::ContainerReader changed(mutated);
+			WASM::Store store;
+			WASM::Managed::decodeComponent(mutated, store);
+			ok = true;
+		} catch (const std::exception&) {
+			ok = false;
+		}
+		if (inside) {
+			if (ok)
+				++insideAccepted;
+			else
+				++insideRejected;
+		} else if (ok) {
+			++outsideAccepted;
+		}
+	}
+	CHECK(insideAccepted == 0);
+	CHECK(insideRejected > 0);
+	// Informational: the bytes that are not part of the representation.
+	WARN("accepted outside payloads: " << outsideAccepted << " of " << container.size());
+	for (std::size_t length = 0; length < container.size(); length += 97) {
+		const std::span<const std::byte> cut(container.data(), length);
+		INFO("truncated at " << length);
+		CHECK_THROWS(WASM::Managed::ContainerReader(cut));
+	}
+}
