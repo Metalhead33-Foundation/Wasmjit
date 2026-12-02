@@ -709,7 +709,7 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | — | `CMOD` | 1 `core module` | raw; a core module is a module, and its representation is `MWA-2` for modules |
 | — | `CREC` | 3 `core type` | raw; needs the core half of the same accessor, which is not written yet |
 | 9 | `CSUB` | 4 `nested component` | a nested container, decoded recursively |
-| — | `CTYP` | 7 `type` | raw; the accessor's *syntax* mode exists (§11.8), so only the chunk and its row schema are missing |
+| 10 | `CTYP` | 7 `type` | typed `ComponentTypeDef` table, when every definition is one the parser interned |
 | 7 | `CCAN` | 8 `canon` | typed `Canon` table |
 | 5 | `CIMP` | 10 `import` | typed `ImportDecl` table |
 | 6 | `CEXP` | 11 `export` | typed `ComponentExport` table |
@@ -752,6 +752,7 @@ than a silent cast.
 | `CEXP` | `NameAttributes`, `SortIdx`, `u8 hasType`, then `ExternType` when it is 1 |
 | `CCAN` | `u8 kind`, seven `u32` indices (`coreFunc`, `func`, `type`, `coreType`, `table`, `memory`, `context`), the context `ValueType` (`u8 opcode`, `i32 heap`, `u8 exact`, `u8 shared`), `u32 optCount` with a `u8 kind` + `u32 index` per option, `u32 resultCount` with a `ComponentValueType` per result, then two optional `u8` flags (`async`, `shared`, each `u8 present` + `u8 value`) |
 | `CVAL` | `ComponentValueType`, `u32 length`, then `length` bytes of encoded initialiser, kept verbatim |
+| `CTYP` | one row per definition, in section order: `u16 kind`, `u16 flags`, `u8 primitive`, `u32 length`, `u32 nameCount` with an `(offset, length)` pair per name, `u32 childCount` with `u8 slot` (`0` absent, `1` primitive, `2` local index) + `u8 primitive` + `u32 index` per child, `u32 paramCount`, then the resource payload (`u8 opcode`, `i32 heap`, `u8 exact`, `u8 shared`, `u8 hasDestructor`, `u32 destructor`, `u8 abstract`) |
 | `CSUB` | no row schema: the payload **is** a whole container. The writer encodes the nested component recursively with the section payload as its artifact bytes (a nested component was parsed from that payload, so its own section offsets are payload-relative), and the reader builds a container over the payload and decodes it at depth + 1 |
 
 **What the typed form adds to §10.4's refusal order,** between the per-chunk
@@ -922,10 +923,10 @@ note under owner `WASMJIT` with a 48-byte descriptor. That is the tooling half o
 round trip, the determinism, the re-encode without the source artifact and five
 refusals.
 
-What it is **not** yet, stated so the stage boundary is visible: nine of the
+What it is **not** yet, stated so the stage boundary is visible: ten of the
 thirteen component section kinds are carried (§10.6 — `CCIN`, `CINS`, `CALI`,
-`CSTA`, `CCAN`, `CIMP`, `CEXP`, `CVAL` typed, `CSUB` recursive), and the other
-four still carry their section body, so for
+`CSTA`, `CTYP`, `CCAN`, `CIMP`, `CEXP`, `CVAL` typed, `CSUB` recursive), and the
+other three still carry their section body, so for
 those the canonical LEB encoding is inside — W1's weakness, moved from the file to
 the section. The remaining order is fixed by the dependency, not by taste:
 `CTYP` is next, and measuring it changed the plan twice. First: a type section
@@ -1247,9 +1248,9 @@ the branch added, so the two are not confused:
 | Command | Result |
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
-| `./Test/WasmJit '[managed-container]'` | **296 assertions in 9 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
+| `./Test/WasmJit '[managed-container]'` | **294 assertions in 9 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
 | `./Test/WasmJit '[typegraph]'` | **775 assertions in 8 cases, all passed** (§11.8: four focused cases, one refusal, the seven-fixture sweep and the corpus sweep) |
-| `./Test/WasmJit` | **24,482 assertions in 920 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `./Test/WasmJit` | **24,480 assertions in 920 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
 

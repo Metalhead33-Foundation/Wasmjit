@@ -255,6 +255,14 @@ TEST_CASE("managed container: record-only sections are typed, whatever the fixtu
 			for (const auto& chunk : reader.chunks())
 				++counts[static_cast<std::size_t>(chunk.type)];
 
+			// A type section is typed only when every definition is one the parser
+			// interned; a component or instance type keeps its declaration AST.
+			bool typesTyped = true;
+			for (const auto& definition : fixture.component().types)
+				typesTyped = typesTyped && !definition.id.isNone()
+						&& definition.kind != WASM::ComponentTypeDef::Kind::Component
+						&& definition.kind != WASM::ComponentTypeDef::Kind::Instance;
+
 			std::size_t typed = 0;
 			for (const auto& chunk : reader.chunks()) {
 				INFO("section " << int(chunk.type) << " kind " << int(chunk.kind));
@@ -286,6 +294,11 @@ TEST_CASE("managed container: record-only sections are typed, whatever the fixtu
 					break;
 				case WASM::ComponentSectionType::Value:
 					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Values));
+					break;
+				case WASM::ComponentSectionType::Type:
+					CHECK(chunk.kind == (unique && typesTyped
+							? WASM::Managed::ChunkKind::TypeDefs
+							: WASM::Managed::ChunkKind::RawSection));
 					break;
 				default:
 					CHECK(chunk.kind == WASM::Managed::ChunkKind::RawSection);

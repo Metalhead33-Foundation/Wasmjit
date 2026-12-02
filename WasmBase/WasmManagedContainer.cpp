@@ -391,6 +391,63 @@ std::vector<std::byte> encodeValues(const std::vector<ValueDecl>& records)
 			rowsDevice.getBuffer());
 }
 
+// A type section is syntax: it names children by local index, so it is only
+// encodable when the parser interned every definition (the two AST-bearing
+// kinds, component and instance, keep their declaration lists instead).
+bool canEncodeTypes(const Component& component)
+{
+	for (const ComponentTypeDef& definition : component.types) {
+		if (definition.id.isNone())
+			return false;
+		if (definition.kind != ComponentTypeDef::Kind::DefinedValue
+				&& definition.kind != ComponentTypeDef::Kind::Func
+				&& definition.kind != ComponentTypeDef::Kind::Resource)
+			return false;
+	}
+	return true;
+}
+
+void writePortableType(LittleWriter& stream, PoolWriter& pool,
+		const PortableComponentType& record)
+{
+	stream << static_cast<uint16_t>(record.kind) << record.flags
+			<< static_cast<uint8_t>(record.primitive) << record.length;
+	stream << static_cast<uint32_t>(record.names.size());
+	for (const std::string& name : record.names)
+		pool.add(stream, name);
+	stream << static_cast<uint32_t>(record.children.size());
+	for (const PortableChild& child : record.children)
+		stream << static_cast<uint8_t>(child.kind)
+				<< static_cast<uint8_t>(child.primitive) << child.index;
+	stream << record.paramCount;
+	stream << static_cast<uint8_t>(record.representation.opcode)
+			<< record.representation.heapType
+			<< static_cast<uint8_t>(record.representation.isExact ? 1 : 0)
+			<< static_cast<uint8_t>(record.representation.isShared ? 1 : 0)
+			<< static_cast<uint8_t>(record.hasDestructor ? 1 : 0)
+			<< record.destructor
+			<< static_cast<uint8_t>(record.abstract ? 1 : 0);
+}
+
+std::vector<std::byte> encodeTypes(const Component& component, const TypeStore& store)
+{
+	PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const ComponentTypeDef& definition : component.types) {
+		// Syntax mode: a child is a local type index, which is what the section
+		// writes. A definition reduces to one record because nothing is expanded.
+		PortableComponentGraph graph;
+		if (!store.portableComponentGraph(definition.id, graph, PortableMode::Syntax))
+			refuse("a type definition has no portable syntax record");
+		if (graph.records.size() != 1)
+			refuse("a type definition does not reduce to one record");
+		writePortableType(rows, pool, graph.records.front());
+	}
+	return typedPayload(static_cast<uint32_t>(component.types.size()), pool,
+			rowsDevice.getBuffer());
+}
+
 // Which sections have a typed form, and only when the component holds exactly
 // one section of that kind (the typed chunk carries no per-section count).
 ChunkKind typedKindFor(ComponentSectionType type, bool unique)
@@ -408,6 +465,7 @@ ChunkKind typedKindFor(ComponentSectionType type, bool unique)
 	case ComponentSectionType::Start: return ChunkKind::Starts;
 	case ComponentSectionType::Canon: return ChunkKind::Canons;
 	case ComponentSectionType::Value: return ChunkKind::Values;
+	case ComponentSectionType::Type: return ChunkKind::TypeDefs;
 	case ComponentSectionType::Import: return ChunkKind::Imports;
 	case ComponentSectionType::Export: return ChunkKind::Exports;
 	default: return ChunkKind::RawSection;
@@ -853,6 +911,104 @@ std::vector<ValueDecl> decodeValues(const TypedTable& table)
 	return records;
 }
 
+PortableComponentType readPortableType(const TypedTable& table, LittleReader& stream)
+{
+	PortableComponentType record;
+	uint16_t kind = 0;
+	uint8_t primitive = 0;
+	stream >> kind >> record.flags >> primitive >> record.length;
+	if (kind <= static_cast<uint16_t>(TypeKind::CoreImport)
+			|| kind > static_cast<uint16_t>(TypeKind::ComponentResource))
+		refuse("invalid component type kind in a typed chunk");
+	record.kind = static_cast<TypeKind>(kind);
+	record.primitive = static_cast<PrimitiveValueType>(primitive);
+
+	uint32_t count = 0;
+	stream >> count;
+	checkCount(count, table);
+	record.names.reserve(count);
+	for (uint32_t i = 0; i < count; ++i)
+		record.names.push_back(readString(table, stream));
+
+	stream >> count;
+	checkCount(count, table);
+	record.children.reserve(count);
+	for (uint32_t i = 0; i < count; ++i) {
+		PortableChild child;
+		uint8_t tag = 0, childPrimitive = 0;
+		stream >> tag >> childPrimitive >> child.index;
+		if (tag > static_cast<uint8_t>(PortableChild::Kind::LocalIndex))
+			refuse("invalid child slot in a typed chunk");
+		child.kind = static_cast<PortableChild::Kind>(tag);
+		child.primitive = static_cast<PrimitiveValueType>(childPrimitive);
+		record.children.push_back(child);
+	}
+
+	stream >> record.paramCount;
+	uint8_t opcode = 0, exact = 0, shared = 0, hasDestructor = 0, abstract = 0;
+	stream >> opcode >> record.representation.heapType >> exact >> shared
+			>> hasDestructor >> record.destructor >> abstract;
+	if (exact > 1 || shared > 1 || hasDestructor > 1 || abstract > 1)
+		refuse("invalid value-type flags in a typed chunk");
+	record.representation.opcode = static_cast<ValueTypeCode>(opcode);
+	record.representation.isExact = exact == 1;
+	record.representation.isShared = shared == 1;
+	record.hasDestructor = hasDestructor == 1;
+	record.abstract = abstract == 1;
+	return record;
+}
+
+// A type definition carries the definition kind the AST needs; the record kind
+// alone cannot tell a `func` from a `type` (both are `func` records at the top
+// level of a defined value type only by syntax).
+bool definitionKindOf(TypeKind kind, ComponentTypeDef::Kind& out)
+{
+	switch (kind) {
+	case TypeKind::ComponentFunc:
+		out = ComponentTypeDef::Kind::Func;
+		return true;
+	case TypeKind::ComponentResource:
+		out = ComponentTypeDef::Kind::Resource;
+		return true;
+	case TypeKind::ComponentComponent:
+	case TypeKind::ComponentInstance:
+		return false;
+	default:
+		out = ComponentTypeDef::Kind::DefinedValue;
+		return true;
+	}
+}
+
+std::vector<ComponentTypeDef> decodeTypes(const TypedTable& table, TypeStore& store)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<ComponentTypeDef> definitions;
+	definitions.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		PortableComponentType record = readPortableType(table, stream);
+		ComponentTypeDef definition;
+		if (!definitionKindOf(record.kind, definition.kind))
+			refuse("a component or instance type needs its declaration grammar");
+		if (definition.kind == ComponentTypeDef::Kind::Resource) {
+			// The validator resolves a resource from its AST payload, so rebuild it.
+			ResourceType resource;
+			resource.rep = record.representation;
+			if (record.hasDestructor)
+				resource.destructor = record.destructor;
+			definition.declarations = resource;
+		}
+		PortableComponentGraph graph;
+		graph.records.push_back(std::move(record));
+		definition.id = store.internComponentGraph(graph);
+		if (definition.id.isNone())
+			refuse("a type record does not rebuild");
+		definitions.push_back(std::move(definition));
+	}
+	expectRowsEnd(device, table);
+	return definitions;
+}
+
 // Appends one typed chunk to a component, mirroring the parser's
 // `definitions` bookkeeping for that section kind.
 void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
@@ -934,6 +1090,16 @@ void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
 	}
 	case ChunkKind::NestedComponents:
 		refuse("a nested component chunk is decoded by the container codec");
+	case ChunkKind::TypeDefs: {
+		std::vector<ComponentTypeDef> records = decodeTypes(table,
+				component.store().types().store());
+		for (ComponentTypeDef& record : records) {
+			component.types.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::Type,
+				static_cast<uint32_t>(component.types.size() - 1) });
+		}
+		break;
+	}
 	case ChunkKind::RawSection:
 		refuse("a raw chunk reached the typed decoder");
 	}
@@ -979,8 +1145,12 @@ std::vector<std::byte> encodeComponent(const Component& component,
 	framed.reserve(payloads.size());
 	for (std::size_t i = 0; i < payloads.size(); ++i) {
 		const ComponentSectionType type = component.sections[i].type;
-		const ChunkKind kind = typedKindFor(type,
+		ChunkKind kind = typedKindFor(type,
 				sectionCounts[static_cast<std::size_t>(type)] == 1);
+		// A type section is only typed when every definition is one the parser
+		// interned; a component or instance type keeps its declaration AST.
+		if (kind == ChunkKind::TypeDefs && !canEncodeTypes(component))
+			kind = ChunkKind::RawSection;
 		std::vector<std::byte> payload;
 		switch (kind) {
 		case ChunkKind::CoreInstances:
@@ -1006,6 +1176,9 @@ std::vector<std::byte> encodeComponent(const Component& component,
 			break;
 		case ChunkKind::Values:
 			payload = encodeValues(component.values);
+			break;
+		case ChunkKind::TypeDefs:
+			payload = encodeTypes(component, component.store().types().store());
 			break;
 		case ChunkKind::NestedComponents:
 			if (nestedCursor >= component.components.size())
