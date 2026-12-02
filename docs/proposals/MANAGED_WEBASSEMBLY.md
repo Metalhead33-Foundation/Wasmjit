@@ -709,7 +709,7 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | — | `CMOD` | 1 `core module` | raw; a core module is a module, and its representation is `MWA-2` for modules |
 | — | `CREC` | 3 `core type` | raw; needs the core half of the same accessor, which is not written yet |
 | 9 | `CSUB` | 4 `nested component` | a nested container, decoded recursively |
-| — | `CTYP` | 7 `type` | raw; the component-domain accessor now exists (§11.7), so this kind is next |
+| — | `CTYP` | 7 `type` | raw; needs the accessor's *syntax* mode (§11.7, §11.8), because a type section names children by local index |
 | 7 | `CCAN` | 8 `canon` | typed `Canon` table |
 | 5 | `CIMP` | 10 `import` | typed `ImportDecl` table |
 | 6 | `CEXP` | 11 `export` | typed `ComponentExport` table |
@@ -928,12 +928,23 @@ thirteen component section kinds are carried (§10.6 — `CCIN`, `CINS`, `CALI`,
 four still carry their section body, so for
 those the canonical LEB encoding is inside — W1's weakness, moved from the file to
 the section. The remaining order is fixed by the dependency, not by taste:
-`CTYP` is next and it is **blocked on `MWA4`, not on grammar**: a
-`ComponentTypeDef` keeps an inline declaration list only for component, instance
-and resource types; a defined value or a function type is reduced to a `TypeId`
-at parse time and its structure lives only in the registry. Encoding it means
-asking the registry for the definition behind an id — the accessor `MWA4` names —
-so that work comes before this chunk, and `CMOD`/`CREC` then share it,
+`CTYP` is next, and measuring it changed the plan twice. First: a type section
+is **syntax**, not canonical records — its children are *local type indices*, the
+numbering the type index space uses, and a canonical graph numbers children the
+canonical way. Second: `id` is set by the **parser**, and only for three of the
+five kinds. `DefinedValue`, `Func` and `Resource` are interned as they are read
+(`WasmComponentParser.inc` lines 610/644/650) and their records keep
+`ComponentValueType{TypeIndex}` children, so a *pre-validation* component still
+carries its type syntax; `Component` and `Instance` keep inline declaration lists
+instead, which `releaseParserAst()` clears.
+
+So `CTYP` needs the accessor in a **syntax mode** — the same records, but with a
+`LocalIndex` child slot instead of a refusal — plus a rebuild that routes through
+the parser's non-interning adders (`addComponentList` already creates without
+interning when a child is a local index, which is how the parser gets the same
+behaviour today). The closed mode stays as it is: a packer that wants identity
+must not silently reinterpret a local index. Then `CMOD`/`CREC` share the core
+half,
 whose parser scratch `releaseParserAst()` clears and which therefore need the
 registry path of `MWA4`, and `CSUB` last.
 The typed tables are also not yet *editable* in the sense `MWA-5` needs: a layout
@@ -975,6 +986,13 @@ Two things the corpus found that the fixtures could not:
     `TypeId`" was never going to be the only oracle. The nominal branch asserts
     the stronger property that survives: rebuild, then graph the result again and
     compare the shapes.
+
+**One mode is not enough.** The accessor resolves a `TypeId` into *identity-bearing*
+records, and that is what it must do for a packer that wants to carry a closed
+type. A type *section*, by contrast, is syntax: its children are local indices
+(`ComponentValueType::Kind::TypeIndex`), which the closed mode refuses by design.
+Both are needed and they must not be confused, so the next slice adds the mode as
+an explicit parameter rather than relaxing the refusal.
 
 The core domain (`CREC`) still needs its own half — `CanonStorageType`,
 `CanonFieldType` and concrete `CanonHeapType`s are `TypeId`-bearing in the same
