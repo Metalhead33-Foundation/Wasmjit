@@ -914,6 +914,13 @@ bool TypeStore::describePortable(TypeId id, PortableComponentType& out,
 	out.kind = stored.kind;
 	out.flags = stored.flags;
 
+	// A name slot that was never interned holds a default id, which names
+	// nothing. Reading it as the empty string lets a rebuild intern the same
+	// id back (`internString("")` is idempotent) instead of guessing.
+	const auto nameOf = [&](StringId name) -> std::string {
+		return name < strings_.size() ? std::string(string(name)) : std::string();
+	};
+
 	// One child slot: an absent payload, an inline primitive, or a record that
 	// the graph carries. Anything else has no portable spelling.
 	const auto slot = [&](ComponentValueType value, bool present) -> bool {
@@ -942,7 +949,7 @@ bool TypeStore::describePortable(TypeId id, PortableComponentType& out,
 	};
 	const auto namedSlot = [&](StringId name, ComponentValueType value,
 			bool present) -> bool {
-		out.names.emplace_back(string(name));
+		out.names.emplace_back(nameOf(name));
 		return slot(value, present);
 	};
 
@@ -981,7 +988,7 @@ bool TypeStore::describePortable(TypeId id, PortableComponentType& out,
 	case TypeKind::ComponentEnum: {
 		const ComponentLabelPayload& payload = componentLabelLists_[stored.payload];
 		for (const StringId label : spanOf(componentLabels_, payload.labels))
-			out.names.emplace_back(string(label));
+			out.names.emplace_back(nameOf(label));
 		return true;
 	}
 	case TypeKind::ComponentOption:
@@ -1030,7 +1037,7 @@ bool TypeStore::describePortable(TypeId id, PortableComponentType& out,
 				? componentComponentPayloads_[stored.payload].declarations
 				: componentInstancePayloads_[stored.payload].declarations;
 		for (const ComponentDeclRecord& decl : spanOf(componentDeclRecords_, declarations)) {
-			out.names.emplace_back(string(decl.name));
+			out.names.emplace_back(nameOf(decl.name));
 			out.sorts.push_back(decl.sort);
 			out.coreSorts.push_back(decl.coreSort);
 			PortableChild child;

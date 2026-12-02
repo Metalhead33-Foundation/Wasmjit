@@ -955,12 +955,26 @@ the registry rather than at the container:
 | A resource is carried but rebuilds nominally | two resources with the same representation are different resources (TM-9), so the root's identity cannot survive a graph that contains one — the test says so instead of pretending otherwise |
 | A parser-local index is refused, not guessed | the same `u32` slot holds a local index before validation and a `TypeId` after; the accessor resolves only what it can prove |
 
-Evidence: `[typegraph]` builds the graph of every closed type in seven fixtures and
-rebuilds it, asserting `intern(graph) == type` for each one that carries no
-resource, plus four focused cases (field names, dependency order, sharing, the
-parameter/result split) and one refusal (a core type is not a component type).
-It rebuilds eleven types today, which is honest but thin: the fixture set has few
-component types of its own, so the corpus sweep is the next evidence to add.
+Evidence: `[typegraph]` covers four focused cases (field names, dependency order,
+sharing, the parameter/result split), one refusal (a core type is not a component
+type), a seven-fixture sweep, and a sweep over the component corpus. The corpus
+run measures **140 components, 209 closed types: 158 rebuild to their own
+identity, 51 carry a resource and rebuild structurally** (same kind, same graph
+size, fresh nominal identity), with no open types and no component the validator
+did not accept.
+
+Two things the corpus found that the fixtures could not:
+
+  * a name slot can hold a `StringId` that was never interned — it names nothing.
+    `describePortable` reads such a slot as the empty string, because interning
+    `""` back returns the same id rather than inventing one; the first corpus run
+    failed with `type store: string id out of range` on
+    `shared-everything-dynamic-linking_002`, which is exactly the case a
+    fixture-only test would have shipped broken.
+  * nominal records are 24% of the corpus's closed types, so "rebuild to the same
+    `TypeId`" was never going to be the only oracle. The nominal branch asserts
+    the stronger property that survives: rebuild, then graph the result again and
+    compare the shapes.
 
 The core domain (`CREC`) still needs its own half — `CanonStorageType`,
 `CanonFieldType` and concrete `CanonHeapType`s are `TypeId`-bearing in the same
@@ -1206,8 +1220,8 @@ the branch added, so the two are not confused:
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
 | `./Test/WasmJit '[managed-container]'` | **296 assertions in 9 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
-| `./Test/WasmJit '[typegraph]'` | **110 assertions in 6 cases, all passed** (§11.8: four focused cases, one refusal, and the seven-fixture sweep) |
-| `./Test/WasmJit` | **23,817 assertions in 918 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `./Test/WasmJit '[typegraph]'` | **685 assertions in 7 cases, all passed** (§11.8: four focused cases, one refusal, the seven-fixture sweep and the corpus sweep) |
+| `./Test/WasmJit` | **24,392 assertions in 919 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
 

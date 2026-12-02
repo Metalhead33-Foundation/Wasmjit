@@ -10,6 +10,8 @@
 #include "helper.hpp"
 
 #include <cstddef>
+#include <filesystem>
+#include <sstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -215,4 +217,88 @@ TEST_CASE("type graph: every validated component type graphs and rebuilds",
 				<< " carried a nominal resource and were not rebuilt");
 		}
 	}
+}
+
+// The corpus is the real oracle: the seven fixtures own a handful of component
+// types between them, while the corpus owns the ones with resources, variants,
+// tuples and nested declarations.
+TEST_CASE("type graph: the corpus graphs and rebuilds every closed type",
+		"[typegraph][component-corpus]")
+{
+	const std::filesystem::path root =
+			std::filesystem::path(WASM_TESTSUITE_DIR) / "component-corpus";
+	const std::filesystem::path manifest = root / "manifest.tsv";
+	if (!std::filesystem::exists(manifest))
+		SKIP("the component corpus was not generated (CM-9a needs wasm-tools at build time)");
+
+	std::vector<std::string> accepted;
+	{
+		std::istringstream stream(readTextFile(manifest.string()));
+		std::string line;
+		while (std::getline(stream, line)) {
+			const std::size_t tab = line.find('\t');
+			const std::size_t next = tab == std::string::npos ? line.size()
+					: line.find('\t', tab + 1);
+			if (line.compare(0, 6, "accept") == 0)
+				accepted.push_back(line.substr(tab + 1, next - tab - 1));
+		}
+	}
+	REQUIRE(!accepted.empty());
+
+	std::size_t components = 0, graphs = 0, rebuilt = 0, nominal = 0;
+	std::size_t open = 0, invalid = 0;
+	for (const std::string& artifactName : accepted) {
+		const std::vector<std::byte> bytes =
+				readFileBytes((root / artifactName).string());
+		WASM::Store store;
+		Euph::Io::ConstBufferDevice device(bytes);
+		std::shared_ptr<WASM::Artifact> artifact;
+		try {
+			artifact = WASM::Artifact::parse(device, store);
+		} catch (const std::exception&) {
+			continue; // the verdict test owns parse disagreements, not this one
+		}
+		if (!artifact || !artifact->asComponent())
+			continue;
+		WASM::Component& component = *artifact->asComponent();
+		try {
+			component.validate();
+		} catch (const std::exception&) {
+			++invalid; // CM-11's subject: the corpus is not all validatable yet
+			continue;
+		}
+		++components;
+		WASM::TypeStore& types = store.types().store();
+		for (const WASM::TypeId id : component.localTypeIds) {
+			if (id.isNone()) {
+				++open;
+				continue;
+			}
+			INFO(artifactName << " type " << id.value);
+			WASM::PortableComponentGraph graph;
+			REQUIRE(types.portableComponentGraph(id, graph));
+			++graphs;
+			if (hasResource(graph)) {
+				// Nominal identity cannot survive a structural rebuild, but the shape
+				// must: rebuild it and graph the result again.
+				++nominal;
+				const WASM::TypeId rebuiltId = types.internComponentGraph(graph);
+				REQUIRE_FALSE(rebuiltId.isNone());
+				CHECK(types.record(rebuiltId).kind == types.record(id).kind);
+				WASM::PortableComponentGraph again;
+				REQUIRE(types.portableComponentGraph(rebuiltId, again));
+				CHECK(again.records.size() == graph.records.size());
+				continue;
+			}
+			CHECK(types.internComponentGraph(graph) == id);
+			++rebuilt;
+		}
+	}
+
+	REQUIRE(components > 0);
+	CHECK(graphs > 0);
+	CHECK(rebuilt + nominal == graphs);
+	WARN("corpus: " << components << " components, " << graphs << " closed types, "
+			<< rebuilt << " rebuilt, " << nominal << " nominal, " << open << " open, "
+			<< invalid << " not yet validatable");
 }
