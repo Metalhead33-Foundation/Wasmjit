@@ -81,11 +81,34 @@ inline constexpr std::size_t kChunkHeaderSize = 16;
 inline constexpr uint16_t kFixedSectionCount = 3;
 
 //! What a chunk carries.
-/** \brief Kind of a chunk payload; one component section per chunk in this slice. */
+/**
+ * \brief Kind of a chunk payload: a typed record table, or a raw section body.
+ *
+ * Stage 2 of `docs/proposals/MANAGED_WEBASSEMBLY.md` §11.7 replaces a section's
+ * body with typed records, one section kind at a time. A kind with no typed form
+ * yet travels as `RawSection` — the stage-1 representation — so one container may
+ * mix the two.
+ *
+ * Every typed payload has the same envelope: `recordCount` (u32), `poolSize`
+ * (u32), the string pool (UTF-8, no separators), then `recordCount` rows. A
+ * string field is an `(offset, length)` pair into the pool; offsets and lengths
+ * are byte counts, so a decoder bounds one read per string.
+ */
 enum class ChunkKind : uint8_t {
-	//! The payload is one component section body, tagged with its section type.
-	ComponentSection = 0
+	//! The payload is the component section's body, byte for byte (stage 1).
+	RawSection = 0,
+	//! A typed table of `CoreInstance` records (component section 2).
+	CoreInstances = 1,
+	//! A typed table of `ComponentInstance` records (component section 5).
+	Instances = 2,
+	//! A typed table of `Alias` records (component section 6).
+	Aliases = 3,
+	//! A typed table of `Start` records (component section 9).
+	Starts = 4
 };
+
+//! The highest chunk kind this revision's reader accepts.
+inline constexpr uint8_t kMaxChunkKind = static_cast<uint8_t>(ChunkKind::Starts);
 
 //! The provenance record carried in `.note.wasmjit`.
 /** \brief Version, kind, hashes and chunk count of one container. */
@@ -104,6 +127,7 @@ struct ContainerNote {
 /** \brief A chunk's section type, file window and checksum. */
 struct ContainerChunk {
 	uint32_t index = 0; //!< Position in the container, zero-based.
+	ChunkKind kind = ChunkKind::RawSection; //!< How the payload is encoded.
 	ComponentSectionType type = ComponentSectionType::Invalid; //!< The section it carries.
 	uint64_t offset = 0; //!< Absolute offset of the chunk header.
 	uint64_t size = 0; //!< Payload size, excluding the 16-byte chunk header.

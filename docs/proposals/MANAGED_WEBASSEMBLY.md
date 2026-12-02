@@ -614,7 +614,8 @@ table is sorted by offset so a decoder can walk it once.
 | `RWRW` | no | the rewrite ledger: every typed constant record `MWA-5` changed, with its old and new value |
 
 A component uses its own required group (`CTYP`, `CIMP`, `CDEF`, `CMOD`, …) under the
-same rules; defining it is `MWA-7`.
+same rules; §10.6 defines the part of it the experiment branch implements, and
+`MWA-7` owns the rest.
 
 **Empty is not absent.** A module with no code still has a zero-length `CODE` chunk, so
 a decoder never has to guess whether a missing critical chunk means “empty” or
@@ -689,6 +690,73 @@ RIFF chunk list and a Java-style attribute table are four ways to answer one que
 *where is the `\x7fMWA` header?* — and the reader is free to know all four. None of
 them changes a chunk id, a bound or the representation model, which is why “whatever dialect
 it is written in” is a property of the envelope, not of the format.
+
+### 10.6 The component chunk group, normatively
+
+§10.2 promised a component group and deferred it to `MWA-7`. This subsection is
+the part of it the experiment branch implements, in the ELF dialect of §10.5, and
+it is written down **before** the next kind is added rather than after. A chunk's
+id is the `kind` byte of its 16-byte chunk header (§11.7); the section id is what
+the chunk carries, so a decoder never has to infer the kind from a name.
+
+| Kind | Id | Section | Payload |
+|---:|---|---|---|
+| 0 | `CRAW` | any | the section body verbatim — the stage-1 representation, still used for every kind without a typed form |
+| 1 | `CCIN` | 2 `core instance` | typed `CoreInstance` table |
+| 2 | `CINS` | 5 `instance` | typed `ComponentInstance` table |
+| 3 | `CALI` | 6 `alias` | typed `Alias` table |
+| 4 | `CSTA` | 9 `start` | typed `Start` table |
+| — | `CMOD` | 1 `core module` | raw; a core module is a module, and its representation is `MWA-2` for modules |
+| — | `CREC` | 3 `core type` | raw; rec types are the module-side type problem |
+| — | `CSUB` | 4 `nested component` | raw; the recursive case, typed last |
+| — | `CTYP` | 7 `type` | raw; component type declarations carry the whole value-type grammar |
+| — | `CCAN` | 8 `canon` | raw; `Canon` carries `ValueType`/`ComponentValueType`, so it follows `CTYP` |
+| — | `CIMP` | 10 `import` | raw; `ExternType` is the same grammar as `CTYP` |
+| — | `CEXP` | 11 `export` | raw; same |
+| — | `CVAL` | 12 `value` | raw; same |
+
+**The typed envelope.** Every typed payload is the same four parts:
+
+| Part | Width | Meaning |
+|---|---|---|
+| `recordCount` | u32 | rows that follow; at most the row block's byte length, because a row is at least one byte |
+| `poolSize` | u32 | bytes of string pool that follow |
+| pool | `poolSize` | UTF-8 bytes, no separators, no NULs |
+| rows | rest | `recordCount` fixed-shape rows |
+
+A string field is an `(offset, length)` pair of u32s into the pool, so one read
+bounds one string. Nothing is LEB-encoded: every index, count and offset is a
+fixed-width little-endian u32, which is the trade §10.3 records.
+
+**Rows.** `SortIdx` is `u8 sort`, then `u8 coreSort`/`u32 coreIndex` only when
+`sort == core`, then `u32 index`. `CoreSortIdx` is `u8 sort`, `u32 index`.
+`NameAttributes` is `u8 tag`, string name, `u32 count`, then `u8 kind` + string
+per attribute.
+
+| Chunk | Row |
+|---|---|
+| `CCIN` | `u8 kind`; if instantiate: `u32 moduleIndex`, `u32 argCount`, then `string name`, `u32 instanceIndex` per argument; if inline exports: `u32 count`, then `string name`, `CoreSortIdx` |
+| `CINS` | `u8 kind`; if instantiate: `u32 componentIndex`, `u32 argCount`, then `string name`, `SortIdx`; if inline exports: `u32 count`, then `NameAttributes`, `SortIdx` |
+| `CALI` | `SortIdx`, `u8 kind`; export/core-export: `u32 instanceIndex`, `string name`; outer: `u32 outerCount`, `u32 index` |
+| `CSTA` | `u32 funcIndex`, `u32 argCount`, `u32 arg` per argument, `u32 resultCount` |
+
+**What the typed form adds to §10.4's refusal order,** between the per-chunk
+checksum and the decode:
+
+1. `poolSize` must fit inside the chunk, and `recordCount` must not exceed the
+   row block's byte length — both before a single row is read.
+2. Every string's `(offset, length)` must lie inside the pool.
+3. Every inner count (arguments, exports, attributes) is bounded the same way,
+   so a truncated chunk cannot make a reader spin.
+4. A row table that does not end exactly at the chunk's end is refused: the
+   count is the schema, and trailing bytes mean the count lied.
+5. A kind byte, a sort byte or a section id outside its enum is refused by name.
+
+**What the typed form is not.** It is not the whole representation: nine of the
+thirteen component section kinds are still `CRAW`, and a container mixes the two
+freely. It is also not yet *editable* in the sense `MWA-5` needs — a layout record
+edits a `DEFN`/`SEGM` row of a **module**, which stays stage 1 until modules get
+their typed tables.
 
 ## 11. Appendix C: the re-encoding — what it is, what it loses, how it is proved
 
@@ -800,7 +868,7 @@ experiment should find out cheaply. Three decisions differ from §7:
 |---|---|---|
 | `MWA-1`/`MWA-2`: own magic first, core modules first, ELF later (`MWAD7`) | an ELF64 dialect first, and components first | the envelope is what the tooling story rests on (`readelf` reads it on day one), and a component is the harder artifact: a slice that works there works for a module |
 | §3: "no component-first scope" | `Component` is the first and only artifact the container carries | components embed their core modules as section payloads, so one path covers more of the model per line of code |
-| §10.2's chunk ids (`TYPE`, `IMEX`, `DEFN`, …) | one chunk per **component section**, named `.wj.chunk.N` | stage 1 of W3 (§11.1): the envelope, the provenance and the refusal order land first; the typed tables then replace payloads section kind by section kind |
+| §10.2's chunk ids (`TYPE`, `IMEX`, `DEFN`, …) | one chunk per **component section**, named `.wj.chunk.N`, carrying a typed table for the four record-only kinds (`CCIN`, `CINS`, `CALI`, `CSTA` — §10.6) and the section body for the other nine | stage 1 of W3 (§11.1) landed the envelope, the provenance and the refusal order; stage 2 replaces payloads section kind by section kind, starting where the schema is only indices and names |
 
 The slice that exists on the branch (`WasmBase/WasmManagedContainer.{hpp,cpp}`, one
 class **A** engine-side reader plus the writer beside it):
@@ -826,13 +894,15 @@ note under owner `WASMJIT` with a 48-byte descriptor. That is the tooling half o
 round trip, the determinism, the re-encode without the source artifact and five
 refusals.
 
-What it is **not** yet, stated so the stage boundary is visible: a chunk's payload
-is the component section's body as the parser read it, so the canonical LEB
-encoding is still inside — W1's weakness, moved from the file to the section. The
-typed tables of §10.2 are stage 2, and until they replace a payload, the container
-is a re-framing with provenance, not a decoded-field re-encoding. That is the
-honest reading of a first experiment step, and §15's evidence log records it as
-such rather than as a shipped format.
+What it is **not** yet, stated so the stage boundary is visible: four of the
+thirteen component section kinds are typed (§10.6), and the other nine still carry
+their section body, so for those the canonical LEB encoding is inside — W1's
+weakness, moved from the file to the section. The remaining order is fixed by the
+dependency, not by taste: `CTYP` needs the value-type grammar, so `CIMP`/`CEXP`
+follow it, `CCAN` follows it, and `CMOD`/`CREC` wait for the module-side tables.
+The typed tables are also not yet *editable* in the sense `MWA-5` needs: a layout
+record edits a module's `DEFN`/`SEGM` row, which stays stage 1. §15's evidence log
+records the slice as such rather than as a shipped format.
 
 ## 12. Appendix D: the three jobs, priced
 
@@ -1072,8 +1142,8 @@ the branch added, so the two are not confused:
 | Command | Result |
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
-| `./Test/WasmJit '[managed-container]'` | **94 assertions in 6 cases, all passed** |
-| `./Test/WasmJit` | **23,505 assertions in 909 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `./Test/WasmJit '[managed-container]'` | **195 assertions in 7 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
+| `./Test/WasmJit` | **23,606 assertions in 910 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
 

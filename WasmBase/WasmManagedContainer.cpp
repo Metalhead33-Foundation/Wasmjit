@@ -116,6 +116,457 @@ std::vector<std::byte> buildNote(const ContainerNote& note)
 	return device.getBuffer();
 }
 
+// ---------------------------------------------------------------------------
+// Stage 2: typed record tables (`docs/proposals/MANAGED_WEBASSEMBLY.md` §10.6)
+//
+// Every typed payload is `recordCount`, `poolSize`, the pool, then the rows.
+// A string is an (offset, length) pair into the pool, so one bound check covers
+// one string and no row carries an inline LEB.
+// ---------------------------------------------------------------------------
+
+// Fills a typed chunk's string pool while the rows are being written.
+struct PoolWriter {
+	std::string bytes;
+
+	void add(LittleWriter& stream, std::string_view text)
+	{
+		stream << static_cast<uint32_t>(bytes.size())
+			<< static_cast<uint32_t>(text.size());
+		bytes.append(text);
+	}
+};
+
+// Assembles the envelope around an already written row block.
+std::vector<std::byte> typedPayload(uint32_t count, const PoolWriter& pool,
+	const std::vector<std::byte>& rows)
+{
+	MemoryDevice device(Elv::Io::Mode::WRITE);
+	LittleWriter stream(device);
+	stream << count << static_cast<uint32_t>(pool.bytes.size());
+	if (!pool.bytes.empty())
+		device.write(pool.bytes.data(), 1, pool.bytes.size());
+	if (!rows.empty())
+		device.write(rows.data(), 1, rows.size());
+	return device.getBuffer();
+}
+
+void writeSortIdx(LittleWriter& stream, const SortIdx& sort)
+{
+	stream << static_cast<uint8_t>(sort.sort);
+	if (sort.sort == ComponentSort::Core) {
+		const CoreSortIdx core = sort.core.value_or(CoreSortIdx{});
+		stream << static_cast<uint8_t>(core.sort) << core.index;
+	}
+	stream << sort.index;
+}
+
+void writeCoreSortIdx(LittleWriter& stream, const CoreSortIdx& sort)
+{
+	stream << static_cast<uint8_t>(sort.sort) << sort.index;
+}
+
+void writeNameAttributes(LittleWriter& stream, PoolWriter& pool,
+	const NameAttributes& name)
+{
+	stream << name.tag;
+	pool.add(stream, name.name);
+	stream << static_cast<uint32_t>(name.attributes.size());
+	for (const Attribute& attribute : name.attributes) {
+		stream << static_cast<uint8_t>(attribute.kind);
+		pool.add(stream, attribute.text);
+	}
+}
+
+std::vector<std::byte> encodeCoreInstances(const std::vector<CoreInstance>& records)
+{
+	PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const CoreInstance& record : records) {
+		rows << static_cast<uint8_t>(record.kind);
+		if (record.kind == CoreInstance::Kind::Instantiate) {
+			rows << record.moduleIndex << static_cast<uint32_t>(record.args.size());
+			for (const CoreInstantiateArg& arg : record.args) {
+				pool.add(rows, arg.name);
+				rows << arg.instanceIndex;
+			}
+		} else {
+			rows << static_cast<uint32_t>(record.exports.size());
+			for (const CoreInlineExport& exportDecl : record.exports) {
+				pool.add(rows, exportDecl.name);
+				writeCoreSortIdx(rows, exportDecl.sortIndex);
+			}
+		}
+	}
+	return typedPayload(static_cast<uint32_t>(records.size()), pool,
+		rowsDevice.getBuffer());
+}
+
+std::vector<std::byte> encodeInstances(const std::vector<ComponentInstance>& records)
+{
+	PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const ComponentInstance& record : records) {
+		rows << static_cast<uint8_t>(record.kind);
+		if (record.kind == ComponentInstance::Kind::Instantiate) {
+			rows << record.componentIndex
+				<< static_cast<uint32_t>(record.args.size());
+			for (const InstantiateArg& arg : record.args) {
+				pool.add(rows, arg.name);
+				writeSortIdx(rows, arg.sortIndex);
+			}
+		} else {
+			rows << static_cast<uint32_t>(record.exports.size());
+			for (const InlineExport& exportDecl : record.exports) {
+				writeNameAttributes(rows, pool, exportDecl.name);
+				writeSortIdx(rows, exportDecl.sortIndex);
+			}
+		}
+	}
+	return typedPayload(static_cast<uint32_t>(records.size()), pool,
+		rowsDevice.getBuffer());
+}
+
+std::vector<std::byte> encodeAliases(const std::vector<Alias>& records)
+{
+	PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const Alias& record : records) {
+		writeSortIdx(rows, record.sort);
+		rows << static_cast<uint8_t>(record.kind);
+		switch (record.kind) {
+		case Alias::Kind::Export:
+		case Alias::Kind::CoreExport:
+			rows << record.instanceIndex;
+			pool.add(rows, record.name);
+			break;
+		case Alias::Kind::Outer:
+			rows << record.outerCount << record.index;
+			break;
+		}
+	}
+	return typedPayload(static_cast<uint32_t>(records.size()), pool,
+		rowsDevice.getBuffer());
+}
+
+std::vector<std::byte> encodeStarts(const std::vector<Start>& records)
+{
+	const PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const Start& record : records) {
+		rows << record.funcIndex << static_cast<uint32_t>(record.args.size());
+		for (const uint32_t arg : record.args)
+			rows << arg;
+		rows << record.resultCount;
+	}
+	return typedPayload(static_cast<uint32_t>(records.size()), pool,
+		rowsDevice.getBuffer());
+}
+
+// Which sections have a typed form, and only when the component holds exactly
+// one section of that kind (the typed chunk carries no per-section count).
+ChunkKind typedKindFor(ComponentSectionType type, bool unique)
+{
+	if (!unique)
+		return ChunkKind::RawSection;
+	switch (type) {
+	case ComponentSectionType::CoreInstance: return ChunkKind::CoreInstances;
+	case ComponentSectionType::Instance: return ChunkKind::Instances;
+	case ComponentSectionType::Alias: return ChunkKind::Aliases;
+	case ComponentSectionType::Start: return ChunkKind::Starts;
+	default: return ChunkKind::RawSection;
+	}
+}
+
+// A typed chunk opened for reading: its pool, its rows and its record count.
+struct TypedTable {
+	uint32_t count = 0;
+	std::string pool;
+	std::span<const std::byte> rows;
+};
+
+TypedTable openTyped(std::span<const std::byte> payload)
+{
+	if (payload.size() < 8)
+		refuse("a typed chunk is shorter than its header");
+	ConstBufferDevice header(payload.first(8));
+	LittleReader stream(header);
+	TypedTable table;
+	uint32_t poolSize = 0;
+	stream >> table.count >> poolSize;
+	if (poolSize > payload.size() - 8)
+		refuse("a typed chunk's string pool lies outside the chunk");
+	const auto poolBytes = payload.subspan(8, poolSize);
+	table.pool.assign(reinterpret_cast<const char*>(poolBytes.data()), poolSize);
+	table.rows = payload.subspan(8 + poolSize);
+	// Every record is at least one byte, so a larger count is a lie.
+	if (table.count > table.rows.size())
+		refuse("a typed chunk's record count exceeds its rows");
+	return table;
+}
+
+// Every element is at least one byte, so a count larger than the chunk's rows
+// is a lie — the check that stops a truncated chunk from spinning a loop.
+void checkCount(uint32_t count, const TypedTable& table)
+{
+	if (count > table.rows.size())
+		refuse("a typed chunk's count exceeds its rows");
+}
+
+std::string readString(const TypedTable& table, LittleReader& stream)
+{
+	uint32_t offset = 0, length = 0;
+	stream >> offset >> length;
+	if (offset > table.pool.size() || length > table.pool.size() - offset)
+		refuse("a string lies outside its chunk's pool");
+	return table.pool.substr(offset, length);
+}
+
+SortIdx readSortIdx(LittleReader& stream)
+{
+	SortIdx sort;
+	uint8_t tag = 0;
+	stream >> tag;
+	sort.sort = static_cast<ComponentSort>(tag);
+	if (sort.sort == ComponentSort::Core) {
+		CoreSortIdx core;
+		uint8_t coreTag = 0;
+		stream >> coreTag >> core.index;
+		core.sort = static_cast<CoreSort>(coreTag);
+		sort.core = core;
+	}
+	stream >> sort.index;
+	return sort;
+}
+
+CoreSortIdx readCoreSortIdx(LittleReader& stream)
+{
+	CoreSortIdx sort;
+	uint8_t tag = 0;
+	stream >> tag >> sort.index;
+	sort.sort = static_cast<CoreSort>(tag);
+	return sort;
+}
+
+NameAttributes readNameAttributes(const TypedTable& table, LittleReader& stream)
+{
+	NameAttributes name;
+	stream >> name.tag;
+	name.name = readString(table, stream);
+	uint32_t count = 0;
+	stream >> count;
+	checkCount(count, table);
+	name.attributes.reserve(count);
+	for (uint32_t i = 0; i < count; ++i) {
+		Attribute attribute;
+		uint8_t kind = 0;
+		stream >> kind;
+		attribute.kind = static_cast<Attribute::Kind>(kind);
+		attribute.text = readString(table, stream);
+		name.attributes.push_back(std::move(attribute));
+	}
+	return name;
+}
+
+// Every row decoder finishes by refusing trailing bytes, so a doctored count is
+// caught before the model is built.
+void expectRowsEnd(ConstBufferDevice& device, const TypedTable& table)
+{
+	if (static_cast<std::size_t>(device.tell()) != table.rows.size())
+		refuse("a typed chunk has trailing bytes");
+}
+
+std::vector<CoreInstance> decodeCoreInstances(const TypedTable& table)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<CoreInstance> records;
+	records.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		CoreInstance record;
+		uint8_t kind = 0;
+		stream >> kind;
+		if (kind == 0x00) {
+			record.kind = CoreInstance::Kind::Instantiate;
+			uint32_t count = 0;
+			stream >> record.moduleIndex >> count;
+			checkCount(count, table);
+			record.args.reserve(count);
+			for (uint32_t a = 0; a < count; ++a) {
+				CoreInstantiateArg arg;
+				arg.name = readString(table, stream);
+				stream >> arg.instanceIndex;
+				record.args.push_back(std::move(arg));
+			}
+		} else if (kind == 0x01) {
+			record.kind = CoreInstance::Kind::InlineExports;
+			uint32_t count = 0;
+			stream >> count;
+			checkCount(count, table);
+			record.exports.reserve(count);
+			for (uint32_t e = 0; e < count; ++e) {
+				CoreInlineExport exportDecl;
+				exportDecl.name = readString(table, stream);
+				exportDecl.sortIndex = readCoreSortIdx(stream);
+				record.exports.push_back(std::move(exportDecl));
+			}
+		} else {
+			refuse("invalid core instance kind in a typed chunk");
+		}
+		records.push_back(std::move(record));
+	}
+	expectRowsEnd(device, table);
+	return records;
+}
+
+std::vector<ComponentInstance> decodeInstances(const TypedTable& table)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<ComponentInstance> records;
+	records.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		ComponentInstance record;
+		uint8_t kind = 0;
+		stream >> kind;
+		if (kind == 0x00) {
+			record.kind = ComponentInstance::Kind::Instantiate;
+			uint32_t count = 0;
+			stream >> record.componentIndex >> count;
+			checkCount(count, table);
+			record.args.reserve(count);
+			for (uint32_t a = 0; a < count; ++a) {
+				InstantiateArg arg;
+				arg.name = readString(table, stream);
+				arg.sortIndex = readSortIdx(stream);
+				record.args.push_back(std::move(arg));
+			}
+		} else if (kind == 0x01) {
+			record.kind = ComponentInstance::Kind::InlineExports;
+			uint32_t count = 0;
+			stream >> count;
+			checkCount(count, table);
+			record.exports.reserve(count);
+			for (uint32_t e = 0; e < count; ++e) {
+				InlineExport exportDecl;
+				exportDecl.name = readNameAttributes(table, stream);
+				exportDecl.sortIndex = readSortIdx(stream);
+				record.exports.push_back(std::move(exportDecl));
+			}
+		} else {
+			refuse("invalid instance kind in a typed chunk");
+		}
+		records.push_back(std::move(record));
+	}
+	expectRowsEnd(device, table);
+	return records;
+}
+
+std::vector<Alias> decodeAliases(const TypedTable& table)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<Alias> records;
+	records.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		Alias record;
+		record.sort = readSortIdx(stream);
+		uint8_t kind = 0;
+		stream >> kind;
+		switch (kind) {
+		case 0x00:
+		case 0x01:
+			record.kind = kind == 0x00 ? Alias::Kind::Export : Alias::Kind::CoreExport;
+			stream >> record.instanceIndex;
+			record.name = readString(table, stream);
+			break;
+		case 0x02:
+			record.kind = Alias::Kind::Outer;
+			stream >> record.outerCount >> record.index;
+			break;
+		default:
+			refuse("invalid alias kind in a typed chunk");
+		}
+		records.push_back(std::move(record));
+	}
+	expectRowsEnd(device, table);
+	return records;
+}
+
+std::vector<Start> decodeStarts(const TypedTable& table)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<Start> records;
+	records.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		Start record;
+		uint32_t count = 0;
+		stream >> record.funcIndex >> count;
+		checkCount(count, table);
+		record.args.reserve(count);
+		for (uint32_t a = 0; a < count; ++a) {
+			uint32_t arg = 0;
+			stream >> arg;
+			record.args.push_back(arg);
+		}
+		stream >> record.resultCount;
+		records.push_back(std::move(record));
+	}
+	expectRowsEnd(device, table);
+	return records;
+}
+
+// Appends one typed chunk to a component, mirroring the parser's
+// `definitions` bookkeeping for that section kind.
+void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
+		Component& component)
+{
+	const TypedTable table = openTyped(payload);
+	switch (kind) {
+	case ChunkKind::CoreInstances: {
+		std::vector<CoreInstance> records = decodeCoreInstances(table);
+		for (CoreInstance& record : records) {
+			component.coreInstances.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::CoreInstance,
+				static_cast<uint32_t>(component.coreInstances.size() - 1) });
+		}
+		break;
+	}
+	case ChunkKind::Instances: {
+		std::vector<ComponentInstance> records = decodeInstances(table);
+		for (ComponentInstance& record : records) {
+			component.instances.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::Instance,
+				static_cast<uint32_t>(component.instances.size() - 1) });
+		}
+		break;
+	}
+	case ChunkKind::Aliases: {
+		std::vector<Alias> records = decodeAliases(table);
+		for (Alias& record : records) {
+			component.aliases.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::Alias,
+				static_cast<uint32_t>(component.aliases.size() - 1) });
+		}
+		break;
+	}
+	case ChunkKind::Starts: {
+		std::vector<Start> records = decodeStarts(table);
+		for (Start& record : records) {
+			component.starts.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::Start,
+				static_cast<uint32_t>(component.starts.size() - 1) });
+		}
+		break;
+	}
+	case ChunkKind::RawSection:
+		refuse("a raw chunk reached the typed decoder");
+	}
+}
 } // namespace
 
 std::vector<std::byte> encodeComponent(const Component& component,
@@ -143,14 +594,41 @@ std::vector<std::byte> encodeComponent(const Component& component,
 		payloads.push_back(std::move(payload));
 	}
 
+	// 1b. A kind with a typed form is only encoded when the component holds
+	//     exactly one section of it; two sections of one kind stay raw.
+	std::vector<std::size_t> sectionCounts(
+			static_cast<std::size_t>(ComponentSectionType::Value) + 1, 0);
+	for (const ComponentSection& section : component.sections)
+		++sectionCounts[static_cast<std::size_t>(section.type)];
+
 	// 2. Frame every chunk and fold the representation hash over its payloads.
 	Fnv1a128 representation;
 	std::vector<FramedChunk> framed;
 	framed.reserve(payloads.size());
 	for (std::size_t i = 0; i < payloads.size(); ++i) {
-		representation.update(payloads[i]);
-		framed.push_back(frameChunk(ChunkKind::ComponentSection,
-component.sections[i].type, payloads[i]));
+		const ComponentSectionType type = component.sections[i].type;
+		const ChunkKind kind = typedKindFor(type,
+				sectionCounts[static_cast<std::size_t>(type)] == 1);
+		std::vector<std::byte> payload;
+		switch (kind) {
+		case ChunkKind::CoreInstances:
+			payload = encodeCoreInstances(component.coreInstances);
+			break;
+		case ChunkKind::Instances:
+			payload = encodeInstances(component.instances);
+			break;
+		case ChunkKind::Aliases:
+			payload = encodeAliases(component.aliases);
+			break;
+		case ChunkKind::Starts:
+			payload = encodeStarts(component.starts);
+			break;
+		case ChunkKind::RawSection:
+			payload = std::move(payloads[i]);
+			break;
+		}
+		representation.update(payload);
+		framed.push_back(frameChunk(kind, type, payload));
 	}
 
 	ContainerNote note;
@@ -415,8 +893,8 @@ static_cast<std::size_t>(section.offset), kChunkHeaderSize));
 		uint32_t crc32c = 0;
 		uint64_t size = 0;
 		stream >> kind >> sectionType >> reserved >> crc32c >> size;
-		if (kind != static_cast<uint8_t>(ChunkKind::ComponentSection))
-			refuse("unknown chunk kind");
+		if (kind > kMaxChunkKind)
+			refuse("unknown chunk kind " + std::to_string(kind));
 		if (reserved != 0)
 			refuse("non-zero chunk reserved bytes");
 		if (size != section.size - kChunkHeaderSize)
@@ -426,6 +904,7 @@ static_cast<std::size_t>(section.offset), kChunkHeaderSize));
 
 		ContainerChunk chunk;
 		chunk.index = static_cast<uint32_t>(i);
+		chunk.kind = static_cast<ChunkKind>(kind);
 		chunk.type = static_cast<ComponentSectionType>(sectionType);
 		chunk.offset = section.offset;
 		chunk.size = size;
@@ -482,37 +961,41 @@ bool looksLikeContainer(std::span<const std::byte> bytes) noexcept
  */
 class ManagedContainerCodec {
 public:
-/**
- * \brief Decodes and validates a container's chunks.
+	/**
+	 * \brief Decodes and validates a container's chunks.
 	 * \param reader An already-validated container.
 	 * \param store The store that receives the component's canonical types.
- * \return The decoded component, validated.
- */
-static std::unique_ptr<Component> decode(
-const Managed::ContainerReader& reader, Store& store)
-{
-auto component = std::make_unique<Component>();
-component->store_ = &store;
-component->version = kComponentVersion;
-component->layer = kComponentLayer;
-for (const Managed::ContainerChunk& chunk : reader.chunks()) {
-const std::span<const std::byte> payload = reader.payload(chunk);
-std::vector<uint8_t> body(payload.size());
-if (!payload.empty())
-std::memcpy(body.data(), payload.data(), payload.size());
-ComponentSection section;
-section.type = chunk.type;
-section.size = static_cast<uint32_t>(body.size());
-section.offset = 0;
-// Retained so a decoded component can be encoded again without the
-// source artifact; the parser consumes the copy it is handed.
-section.data = body;
-component->parseSectionPayload(section, std::move(body), 0);
-component->sections.push_back(std::move(section));
-}
-component->validate();
-return component;
-}
+	 * \return The decoded component, validated.
+	 */
+	static std::unique_ptr<Component> decode(
+			const Managed::ContainerReader& reader, Store& store)
+	{
+		auto component = std::make_unique<Component>();
+		component->store_ = &store;
+		component->version = kComponentVersion;
+		component->layer = kComponentLayer;
+		for (const Managed::ContainerChunk& chunk : reader.chunks()) {
+			const std::span<const std::byte> payload = reader.payload(chunk);
+			ComponentSection section;
+			section.type = chunk.type;
+			section.size = static_cast<uint32_t>(payload.size());
+			section.offset = 0;
+			if (chunk.kind == Managed::ChunkKind::RawSection) {
+				std::vector<uint8_t> body(payload.size());
+				if (!payload.empty())
+					std::memcpy(body.data(), payload.data(), payload.size());
+				// Retained so a decoded component can be encoded again without the
+				// source artifact; the parser consumes the copy it is handed.
+				section.data = body;
+				component->parseSectionPayload(section, std::move(body), 0);
+			} else {
+				Managed::applyTypedChunk(chunk.kind, payload, *component);
+			}
+			component->sections.push_back(std::move(section));
+		}
+		component->validate();
+		return component;
+	}
 };
 
 namespace Managed {

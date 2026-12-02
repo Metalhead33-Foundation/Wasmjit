@@ -72,7 +72,9 @@ std::size_t findNote(const std::vector<std::byte>& container)
 TEST_CASE("managed container: a packed component decodes to the same model",
 "[managed-container]")
 {
-	for (const char* name : { "component_abi", "component_embed", "component_nested" }) {
+	for (const char* name : { "component_abi", "component_embed", "component_nested",
+				"component_export_surface", "component_coreinline", "component_instanceinline",
+				"component_runtime_string_encodings" }) {
 		SECTION(name) {
 			Fixture fixture(name);
 			REQUIRE(fixture.artifact().isComponent());
@@ -94,7 +96,10 @@ TEST_CASE("managed container: a packed component decodes to the same model",
 			for (std::size_t i = 0; i < original.sections.size(); ++i) {
 				INFO("section " << i);
 				CHECK(decoded->sections[i].type == original.sections[i].type);
-				CHECK(decoded->sections[i].size == original.sections[i].size);
+				// A raw chunk carries the body, so its size survives; a typed chunk
+				// replaces the body, so only the type is comparable.
+				if (reader.chunks()[i].kind == WASM::Managed::ChunkKind::RawSection)
+					CHECK(decoded->sections[i].size == original.sections[i].size);
 			}
 			CHECK(decoded->coreModules.size() == original.coreModules.size());
 			CHECK(decoded->components.size() == original.components.size());
@@ -218,5 +223,30 @@ TEST_CASE("managed container: a decoded component encodes again without the sour
 		CHECK(first.chunks()[i].type == second.chunks()[i].type);
 		REQUIRE(before.size() == after.size());
 		CHECK(std::equal(before.begin(), before.end(), after.begin()));
+	}
+}
+
+TEST_CASE("managed container: instance, alias and core-instance sections are typed",
+		"[managed-container]")
+{
+	Fixture fixture("component_export_surface");
+	const auto container = WASM::Managed::encodeComponent(fixture.component(), fixture.bytes());
+	const WASM::Managed::ContainerReader reader(container);
+
+	bool coreInstances = false, instances = false, aliases = false;
+	for (const auto& chunk : reader.chunks()) {
+		coreInstances = coreInstances || chunk.kind == WASM::Managed::ChunkKind::CoreInstances;
+		instances = instances || chunk.kind == WASM::Managed::ChunkKind::Instances;
+		aliases = aliases || chunk.kind == WASM::Managed::ChunkKind::Aliases;
+	}
+	CHECK(coreInstances);
+	CHECK(instances);
+	CHECK(aliases);
+
+	// The typed payload is not the section body: it is a table a decoder walks.
+	for (const auto& chunk : reader.chunks()) {
+		if (chunk.kind == WASM::Managed::ChunkKind::RawSection)
+			continue;
+		CHECK(reader.payload(chunk).size() != fixture.component().sections[chunk.index].size);
 	}
 }
