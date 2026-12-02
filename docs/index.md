@@ -43,6 +43,7 @@ applies to `proposals/`, `languages/` and `backends/`.
 | write a sentence about "what is in the tree" | \subpage doc_freshness | the three kinds of state claim, the one home of each fact, the re-measurement probe |
 | plan or assess language support | \subpage doc_language_feasibility | the two study definitions, the evaluation criteria, the `LF-*` process |
 | check whether a second code generator may begin | \subpage doc_readiness_audit | `G3` and `LF-0a` in one sweep, the seam inventory, the pinned snapshot |
+| add a container, a conversion, a byte source or a lookup — or review a diff that does | \subpage doc_reuse_audit | what Elvavena/Euphemy already answer, what WasmJit still copies (`RU-1`…`RU-9`), the documented exceptions, and the rows already checked and empty |
 | decide whether something is an engine gap or an out-of-scope boundary | \subpage doc_scope | the triage rule, the embedder/text/encoding-blocked tables, the recorded deviations |
 | find a per-proposal note | \subpage proposals_index | the per-proposal notes: spec demands → shipped state → gaps → deviations → plan → tests |
 | decide whether a bespoke container or packer is worth building | [proposals/MANAGED_WEBASSEMBLY.md](proposals/MANAGED_WEBASSEMBLY.md) | the re-encoding verdict, the draft container, the decoded-field schema and its equivalence rule, and the layout/rebind/declaration jobs priced |
