@@ -5,7 +5,7 @@ Elvavena.subdir = extern/MhLib/Elvavena
 Euphemy.subdir  = extern/MhLib/Euphemy
 
 # Now add those aliases (plus your other folders) to SUBDIRS
-SUBDIRS = Elvavena Euphemy WasmBase WasmStub LibJit Asmjit Sljit ExampleBackend Bindings Test
+SUBDIRS = Elvavena Euphemy WasmBase WasmStub LibJit Asmjit Sljit ExampleBackend Bindings Managed Test
 
 # Dependencies now work because 'Elvavena' is a recognized target
 WasmBase.depends = Elvavena Euphemy
@@ -23,6 +23,10 @@ Sljit.depends    = WasmBase
 # never linked into WasmBase or a backend.
 Bindings.subdir = Tools/Bindings
 Bindings.depends = WasmBase
+# The container tool: `pack`, `inspect` and `verify` for the managed dialect
+# (docs/proposals/MANAGED_WEBASSEMBLY.md `MWA-3`).
+Managed.subdir = Tools/Managed
+Managed.depends = WasmBase
 # A loadable example backend, built in its own directory so `Test` proves the
 # plugin ABI against something the frontend was not compiled with
 # (docs/BACKEND_PLUGIN_ABI.md BP-3).

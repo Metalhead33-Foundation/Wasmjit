@@ -1040,6 +1040,47 @@ The core domain (`CREC`) still needs its own half — `CanonStorageType`,
 way — and that half is what turns `CTYP`/`CREC` from "waiting on `MWA4`" into
 "waiting on a codec".
 
+### 11.9 The tool, as built (`MWA-3`)
+
+`Tools/Managed/` builds `wasmjit-managed`, three verbs and no state. It owns no
+format knowledge the library does not have: every refusal it prints is one the
+container reader raises, so the tool cannot disagree with the engine.
+
+| Verb | What it does |
+|---|---|
+| `pack <in.wasm> <out.mwa>` | parses the artifact, encodes it, writes the container |
+| `inspect <in.mwa>` | prints the note (format, kind, both hashes, chunk count) and the chunk table with each chunk's id and payload size |
+| `verify <in.mwa>` | decodes the container and lets the engine validate the result |
+
+A smoke run on `component_export_surface.wasm` (186 bytes in, 1520 bytes out):
+
+```
+format               0.1.0
+kind                 component
+chunks               9
+
+idx  kind   section               bytes
+0    CRAW   7                         2
+1    CMOD   1                        60
+2    CCIN   2                        17
+3    CALI   6                        32
+4    CRAW   7                         5
+...
+ok: 9 chunks, 9 sections, 2 type definitions
+```
+
+That table is the whole point of the dialect in one screen: the chunk ids say
+which sections are typed and which are still raw, and `CRAW 7` twice shows the
+two-section fallback rule doing its job on a real file.
+
+The 8× size ratio is also the honest cost: a 186-byte component is all envelope.
+The dialect is designed for artifacts where the payload dominates, and the note's
+`MWAD` rows already price the alternative substrates.
+
+`verify` refuses a core module container with a named message, because a module
+container's chunk ids (`TYPE`/`IMEX`/`DEFN`/`CODE`/`SEGM`) are the next step and
+`CMOD`'s section records are not those chunks yet.
+
 ## 12. Appendix D: the three jobs, priced
 
 ### 12.1 Assigning the layout
