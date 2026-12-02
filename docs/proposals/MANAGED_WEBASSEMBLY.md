@@ -707,9 +707,9 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | 3 | `CALI` | 6 `alias` | typed `Alias` table |
 | 4 | `CSTA` | 9 `start` | typed `Start` table |
 | — | `CMOD` | 1 `core module` | raw; a core module is a module, and its representation is `MWA-2` for modules |
-| — | `CREC` | 3 `core type` | raw; rec types are the module-side type problem |
+| — | `CREC` | 3 `core type` | raw; `releaseParserAst()` clears the `Subtype`s, so this kind needs the same registry accessor |
 | 9 | `CSUB` | 4 `nested component` | a nested container, decoded recursively |
-| — | `CTYP` | 7 `type` | raw; component type declarations carry the whole value-type grammar |
+| — | `CTYP` | 7 `type` | raw; a defined-value or function type is a `TypeId`, so this kind waits for `MWA4` |
 | 7 | `CCAN` | 8 `canon` | typed `Canon` table |
 | 5 | `CIMP` | 10 `import` | typed `ImportDecl` table |
 | 6 | `CEXP` | 11 `export` | typed `ComponentExport` table |
@@ -928,8 +928,12 @@ thirteen component section kinds are carried (§10.6 — `CCIN`, `CINS`, `CALI`,
 four still carry their section body, so for
 those the canonical LEB encoding is inside — W1's weakness, moved from the file to
 the section. The remaining order is fixed by the dependency, not by taste:
-`CTYP` is next — it needs the declaration grammar, which is the only remaining
-non-mechanical part — then `CMOD`/`CREC`,
+`CTYP` is next and it is **blocked on `MWA4`, not on grammar**: a
+`ComponentTypeDef` keeps an inline declaration list only for component, instance
+and resource types; a defined value or a function type is reduced to a `TypeId`
+at parse time and its structure lives only in the registry. Encoding it means
+asking the registry for the definition behind an id — the accessor `MWA4` names —
+so that work comes before this chunk, and `CMOD`/`CREC` then share it,
 whose parser scratch `releaseParserAst()` clears and which therefore need the
 registry path of `MWA4`, and `CSUB` last.
 The typed tables are also not yet *editable* in the sense `MWA-5` needs: a layout
