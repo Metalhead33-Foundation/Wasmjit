@@ -1,6 +1,7 @@
 #include "WasmComponentValidation.hpp"
 #include "WasmComponent.hpp"
 #include "WasmStore.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cctype>
 #include <map>
@@ -1300,10 +1301,11 @@ constexpr uint32_t kMaxAbiPointerSize = 8;
 
 uint64_t alignUp(uint64_t value, uint32_t alignment)
 {
+	// Forwarder, not a second spelling (`extern/MhLib/docs/REUSE.md` §7.1). A
+	// `value` type carries 0 for "no alignment", which `div_ceil` cannot take.
 	if (alignment <= 1)
 		return value;
-	const uint64_t step = alignment;
-	return ((value + step - 1) / step) * step;
+	return Elv::Util::div_ceil(value, static_cast<uint64_t>(alignment)) * alignment;
 }
 
 uint32_t discriminantSize(std::size_t cases)

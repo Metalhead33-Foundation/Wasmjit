@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -20,6 +19,7 @@
 #include <unistd.h>
 
 #include "WastScript.hpp"
+#include "helper.hpp"
 
 // Populated by Test.pro.
 //   WASM_TESTSUITE_DIR          the converted suite in the build directory
@@ -47,13 +47,7 @@ const char* const kKnownFailuresFile = "spec_known_failures.txt";
 
 std::string readFile(const std::filesystem::path& path)
 {
-	std::ifstream stream(path, std::ios::binary);
-	if (!stream)
-		throw std::runtime_error("cannot open '" + path.string() + "'");
-
-	std::stringstream buffer;
-	buffer << stream.rdbuf();
-	return buffer.str();
+	return readTextFile(path.string());
 }
 
 // Reads a newline separated list of names, tolerating comments and blank lines.
@@ -62,9 +56,7 @@ std::vector<std::string> readNameList(const std::filesystem::path& path)
 {
 	std::vector<std::string> names;
 
-	std::ifstream stream(path);
-	if (!stream)
-		return names;
+	std::istringstream stream(readTextFileIfPresent(path.string()));
 
 	std::string line;
 	while (std::getline(stream, line)) {
@@ -95,10 +87,9 @@ struct KnownFailure {
 std::vector<KnownFailure> loadKnownFailures()
 {
 	std::vector<KnownFailure> entries;
-	std::ifstream stream(std::filesystem::path(WASM_TESTSUITE_SOURCE_DIR)
-			/ kKnownFailuresFile);
-	if (!stream)
-		return entries;
+	std::istringstream stream(readTextFileIfPresent(
+			(std::filesystem::path(WASM_TESTSUITE_SOURCE_DIR) / kKnownFailuresFile)
+					.string()));
 
 	std::string line;
 	while (std::getline(stream, line)) {

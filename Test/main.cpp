@@ -128,14 +128,14 @@ struct DiagnosticsHarness {
 			std::fflush(stdout);
 			return;
 		}
-		std::FILE* file = std::fopen(path.c_str(), "wb");
-		if (file == nullptr) {
+		try {
+			Euph::Io::File file(path.c_str(), Elv::Io::Mode::WRITE);
+			if (!text.empty())
+				file.write(text.data(), 1, text.size());
+		} catch (const std::exception&) {
 			std::fprintf(stderr, "WasmJit: cannot open --diagnostics-file %s\n",
 					path.c_str());
-			return;
 		}
-		std::fwrite(text.data(), 1, text.size(), file);
-		std::fclose(file);
 	}
 };
 
@@ -5493,15 +5493,12 @@ TEST_CASE("component features gate post-1.0 surfaces", "[component-features]")
 
 TEST_CASE("component parser survives truncated and mutated input", "[component-fuzz]")
 {
-	std::ifstream stream(std::string(WASM_TEST_DIR) + "component_runtime.wasm",
-			std::ios::binary);
-	REQUIRE(stream);
-	const std::vector<char> seedChars((std::istreambuf_iterator<char>(stream)),
-			std::istreambuf_iterator<char>());
-	REQUIRE_FALSE(seedChars.empty());
-	std::vector<uint8_t> seed(seedChars.size());
-	for (std::size_t i = 0; i < seedChars.size(); ++i)
-		seed[i] = static_cast<uint8_t>(seedChars[i]);
+	const std::vector<std::byte> seedBytes =
+			readFileBytes(std::string(WASM_TEST_DIR) + "component_runtime.wasm");
+	REQUIRE_FALSE(seedBytes.empty());
+	std::vector<uint8_t> seed(seedBytes.size());
+	for (std::size_t i = 0; i < seedBytes.size(); ++i)
+		seed[i] = static_cast<uint8_t>(seedBytes[i]);
 
 	const auto parse = [](const std::vector<uint8_t>& bytes) {
 		WASM::Store store;
@@ -5559,8 +5556,8 @@ TEST_CASE("component execution: accepted corpus instantiates", "[component-execu
 	const std::filesystem::path manifest = root / "manifest.tsv";
 	if (!std::filesystem::exists(manifest))
 		SKIP("the component corpus was not generated");
-	std::ifstream stream(manifest);
-	REQUIRE(stream);
+	const std::string manifestText = readTextFile(manifest);
+	std::istringstream stream(manifestText);
 	std::size_t checked = 0;
 	std::size_t accepted = 0;
 	std::size_t skippedImports = 0;
@@ -5580,14 +5577,12 @@ TEST_CASE("component execution: accepted corpus instantiates", "[component-execu
 			continue;
 		const std::string artifact = line.substr(tab1 + 1, tab2 - tab1 - 1);
 		const std::string origin = line.substr(tab2 + 1);
-		std::ifstream input(root / artifact, std::ios::binary);
-		if (!input)
+		std::vector<std::byte> bytes;
+		try {
+			bytes = readFileBytes((root / artifact).string());
+		} catch (const std::exception&) {
 			continue;
-		const std::vector<char> chars((std::istreambuf_iterator<char>(input)),
-				std::istreambuf_iterator<char>());
-		std::vector<std::byte> bytes(chars.size());
-		for (std::size_t i = 0; i < chars.size(); ++i)
-			bytes[i] = static_cast<std::byte>(chars[i]);
+		}
 		std::span<const std::byte> span(bytes.data(), bytes.size());
 		Euph::Io::ConstBufferDevice device(span);
 		std::unique_ptr<WASM::Artifact> parsed;
@@ -5642,8 +5637,8 @@ TEST_CASE("component execution: upstream primitive returns and traps", "[compone
 	const std::filesystem::path executionPath = root / "execution.tsv";
 	if (!std::filesystem::exists(executionPath))
 		SKIP("the component execution manifest was not generated");
-	std::ifstream stream(executionPath);
-	REQUIRE(stream);
+	const std::string executionText = readTextFile(executionPath);
+	std::istringstream stream(executionText);
 
 	struct Row {
 		std::string invoke;
@@ -5768,16 +5763,13 @@ TEST_CASE("component execution: upstream primitive returns and traps", "[compone
 		return args;
 	};
 	for (const auto& [artifact, rows] : groups) {
-		std::ifstream input(root / artifact, std::ios::binary);
-		if (!input) {
+		std::vector<std::byte> bytes;
+		try {
+			bytes = readFileBytes((root / artifact).string());
+		} catch (const std::exception&) {
 			skipped += rows.size();
 			continue;
 		}
-		const std::vector<char> chars((std::istreambuf_iterator<char>(input)),
-				std::istreambuf_iterator<char>());
-		std::vector<std::byte> bytes(chars.size());
-		for (std::size_t i = 0; i < chars.size(); ++i)
-			bytes[i] = static_cast<std::byte>(chars[i]);
 		Euph::Io::ConstBufferDevice device(
 				std::span<const std::byte>(bytes.data(), bytes.size()));
 		std::unique_ptr<WASM::Artifact> parsed;
@@ -6246,14 +6238,9 @@ TEST_CASE("component execution: upstream primitive returns and traps", "[compone
 
 TEST_CASE("component-name custom section is metadata, not validation", "[component-name]")
 {
-	std::ifstream stream(std::string(WASM_TEST_DIR) + "component_runtime.wasm",
-			std::ios::binary);
-	REQUIRE(stream);
-	const std::vector<char> chars((std::istreambuf_iterator<char>(stream)),
-			std::istreambuf_iterator<char>());
-	std::vector<std::byte> base(chars.size());
-	for (std::size_t i = 0; i < chars.size(); ++i)
-		base[i] = static_cast<std::byte>(chars[i]);
+	std::vector<std::byte> base =
+			readFileBytes(std::string(WASM_TEST_DIR) + "component_runtime.wasm");
+	REQUIRE_FALSE(base.empty());
 
 	const auto parse = [](const std::vector<std::byte>& bytes) {
 		Euph::Io::ConstBufferDevice device(

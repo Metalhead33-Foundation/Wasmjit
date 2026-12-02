@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -14,21 +13,13 @@
 // Including the umbrella here also proves it is usable as a whole.
 #include "WasmBase/WasmJit.hpp"
 
+#include "helper.hpp"
+
 #ifndef WASM_TESTSUITE_SOURCE_DIR
 #define WASM_TESTSUITE_SOURCE_DIR ""
 #endif
 
 namespace {
-
-std::string readTextFile(const std::filesystem::path& path)
-{
-	std::ifstream stream(path, std::ios::binary);
-	if (!stream)
-		throw std::runtime_error("cannot open '" + path.string() + "'");
-	std::stringstream buffer;
-	buffer << stream.rdbuf();
-	return buffer.str();
-}
 
 // The three tiers of docs/EMBEDDING_SURFACE.md §6.1.1. These lists are the
 // contract: a new header fails the first test until it is added to one of them,
@@ -75,9 +66,10 @@ const std::set<std::string>& internalHeaders()
 {
 	static const std::set<std::string> headers = {
 		"WasmSection.hpp", "WasmTypeStore.hpp", "WasmCanonicalType.hpp",
-		"WasmTypeRegistry.hpp", "WasmGcHeap.hpp", "WasmValidator.hpp",
-		"WasmValidation.hpp", "WasmDeterminism.hpp", "WasmComponent.hpp",
-		"WasmComponentAbi.hpp", "WasmComponentAsync.hpp", "WasmComponentModel.hpp",
+		"WasmTypeRegistry.hpp", "WasmGcHeap.hpp",
+		"WasmValidator.hpp", "WasmValidation.hpp", "WasmDeterminism.hpp",
+		"WasmComponent.hpp", "WasmComponentAbi.hpp", "WasmComponentAsync.hpp",
+		"WasmComponentModel.hpp",
 		"WasmComponentRuntime.hpp", "WasmComponentSection.hpp",
 		"WasmComponentValidation.hpp", "WasmComponentParser.inc",
 		"WasmLegacyEh.hpp",

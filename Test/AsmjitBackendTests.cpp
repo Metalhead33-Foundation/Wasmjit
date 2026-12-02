@@ -3,6 +3,7 @@
 #include "Asmjit/AsmjitContext.hpp"
 #include "Asmjit/AsmjitTypeTranslator.hpp"
 #include "TestFixtures.hpp"
+#include "helper.hpp"
 #include "WasmBase/WasmBackendRegistry.hpp"
 #include "WasmBase/WasmRegistryImportResolver.hpp"
 #include "WasmBase/WasmBackendAbi.hpp"
@@ -15,9 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <fstream>
 #include <set>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -601,11 +600,7 @@ std::vector<std::string> unlistedHostCalls(const std::string& source)
 std::string readBackendSource(const std::filesystem::path& source)
 {
 	REQUIRE(std::filesystem::exists(source));
-	std::ifstream stream(source, std::ios::binary);
-	REQUIRE(stream.good());
-	std::stringstream buffer;
-	buffer << stream.rdbuf();
-	return buffer.str();
+	return readTextFile(source.string());
 }
 
 } // namespace

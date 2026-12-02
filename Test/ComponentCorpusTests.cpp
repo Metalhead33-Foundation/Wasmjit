@@ -5,11 +5,12 @@
 
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
 
+#include "helper.hpp"
+
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <set>
 #include <sstream>
@@ -42,7 +43,7 @@ struct CorpusCase {
 std::vector<CorpusCase> readManifest(const std::filesystem::path& path)
 {
 	std::vector<CorpusCase> cases;
-	std::ifstream stream(path);
+	std::istringstream stream(readTextFile(path.string()));
 	std::string line;
 	while (std::getline(stream, line)) {
 		if (line.empty() || line[0] == '#')
@@ -67,14 +68,7 @@ tab == std::string::npos ? std::string::npos : tab - start);
 
 std::vector<std::byte> readFile(const std::filesystem::path& path)
 {
-	std::ifstream stream(path, std::ios::binary);
-	REQUIRE(stream);
-	std::vector<char> bytes((std::istreambuf_iterator<char>(stream)),
-			std::istreambuf_iterator<char>());
-	std::vector<std::byte> out(bytes.size());
-	for (std::size_t i = 0; i < bytes.size(); ++i)
-		out[i] = static_cast<std::byte>(bytes[i]);
-	return out;
+	return readFileBytes(path.string());
 }
 
 } // namespace
@@ -96,7 +90,7 @@ TEST_CASE("component corpus: the reference suite's verdict, checked against ours
 	const std::filesystem::path known =
 			root / "component_known_failures.txt";
 	if (std::filesystem::exists(known)) {
-		std::ifstream stream(known);
+		std::istringstream stream(readTextFile(known.string()));
 		std::string line;
 		while (std::getline(stream, line)) {
 			if (!line.empty() && line[0] != '#')

@@ -32,6 +32,7 @@ WASMJIT_VISIBLE_BEGIN
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <Elvavena/Util/ElvStringhashMap.hpp>
 #include <unordered_set>
 #include <vector>
 
@@ -261,14 +262,16 @@ private:
 	struct CoreInstanceHandle {
 		//! The instantiated core module, for a `core instance` definition.
 		std::unique_ptr<WASM::ModuleInstance> moduleInstance;
-		//! The inline core exports, for an inline-export bag.
-		std::unordered_map<std::string, WASM::Callable> inlineFunctions;
-		std::unordered_map<std::string, WASM::LinearMemory*> inlineMemories; //!< Inline memories of an export bag.
-		std::unordered_map<std::string, WASM::ImportedTable> inlineTables; //!< Inline tables of an export bag.
-		std::unordered_map<std::string, std::pair<WASM::Value*, WASM::GlobalType>> inlineGlobals; //!< Inline globals of an export bag, with their declared types.
+		//! The inline core exports, for an inline-export bag. Keyed by name with
+		//! a transparent lookup, so `exportedFunction(string_view)` does not
+		//! allocate (`extern/MhLib/docs/REUSE.md` §7.1).
+		Elv::Util::UnorderedStrMap<WASM::Callable> inlineFunctions;
+		Elv::Util::UnorderedStrMap<WASM::LinearMemory*> inlineMemories; //!< Inline memories of an export bag.
+		Elv::Util::UnorderedStrMap<WASM::ImportedTable> inlineTables; //!< Inline tables of an export bag.
+		Elv::Util::UnorderedStrMap<std::pair<WASM::Value*, WASM::GlobalType>> inlineGlobals; //!< Inline globals of an export bag, with their declared types.
 		//! Inline tags of an export bag. A tag is its process-wide identity; unlike
 		//! a memory/table/global there is no runtime object besides the `TagId`.
-		std::unordered_map<std::string, WASM::TagId> inlineTags;
+		Elv::Util::UnorderedStrMap<WASM::TagId> inlineTags;
 
 		std::optional<WASM::Callable> exportedFunction(
 				std::string_view name) const; //!< Looks up an exported function by name.
@@ -378,11 +381,11 @@ private:
 	uint32_t borrowScopeSerial_ = 1;
 	//! The borrow scope new borrows belong to (0 = none).
 	uint32_t currentBorrowScope_ = 0;
-	std::unordered_map<std::string, size_t> exportedFuncs_; //!< Export name to component function index.
-	std::unordered_map<std::string, uint32_t> exportedValueIndices_; //!< Export name to component value index.
-	std::unordered_map<std::string, std::shared_ptr<ComponentInstanceHandle>> exportedInstances_; //!< Export name to instance handle.
-	std::unordered_map<std::string, uint32_t> exportedTypeIndices_; //!< Export name to component type index.
-	std::unordered_map<std::string, uint32_t> exportedComponentIndices_; //!< Export name to component-space index.
+	Elv::Util::UnorderedStrMap<size_t> exportedFuncs_; //!< Export name to component function index.
+	Elv::Util::UnorderedStrMap<uint32_t> exportedValueIndices_; //!< Export name to component value index.
+	Elv::Util::UnorderedStrMap<std::shared_ptr<ComponentInstanceHandle>> exportedInstances_; //!< Export name to instance handle.
+	Elv::Util::UnorderedStrMap<uint32_t> exportedTypeIndices_; //!< Export name to component type index.
+	Elv::Util::UnorderedStrMap<uint32_t> exportedComponentIndices_; //!< Export name to component-space index.
 
 	//! Walks the component definition list and builds the executable graph.
 	void build();

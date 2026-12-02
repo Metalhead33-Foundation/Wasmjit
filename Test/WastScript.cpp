@@ -45,11 +45,14 @@ using Json = nlohmann::json;
 
 bool isComponentFile(const std::string& path)
 {
-	std::ifstream stream(path, std::ios::binary);
 	unsigned char preamble[8]{};
-	stream.read(reinterpret_cast<char*>(preamble), sizeof(preamble));
-	if (stream.gcount() != static_cast<std::streamsize>(sizeof(preamble)))
+	try {
+		Euph::Io::File file(path.c_str(), Elv::Io::Mode::READ);
+		if (file.read(preamble, 1, sizeof(preamble)) != sizeof(preamble))
+			return false;
+	} catch (const std::exception&) {
 		return false;
+	}
 	return preamble[0] == 0x00 && preamble[1] == 0x61
 			&& preamble[2] == 0x73 && preamble[3] == 0x6D
 			&& preamble[6] == 0x01 && preamble[7] == 0x00;

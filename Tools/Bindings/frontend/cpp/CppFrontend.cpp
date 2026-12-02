@@ -1,10 +1,11 @@
 #include "CppFrontend.hpp"
 
+#include <Euphemy/Io/EuphFile.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
-#include <fstream>
 #include <optional>
 #include <set>
 #include <sstream>
@@ -15,12 +16,29 @@ namespace WASM::Bindings {
 
 namespace {
 
+//! Reads a whole file through `Euphemy/Io` (`extern/MhLib/docs/REUSE.md`
+//! §7.1). A file a child process has not written yet reads as empty.
 std::string readTextFile(const std::filesystem::path& path)
 {
-	std::ifstream input(path);
-	std::ostringstream text;
-	text << input.rdbuf();
-	return text.str();
+	try {
+		const std::string native = path.string();
+		Euph::Io::File file(native.c_str(), Elv::Io::Mode::READ);
+		std::string text(file.size(), '\0');
+		if (!text.empty())
+			text.resize(file.read(text.data(), 1, text.size()));
+		return text;
+	} catch (const std::exception&) {
+		return {};
+	}
+}
+
+//! Creates or truncates `path` and writes `text` through `Euphemy/Io`.
+void writeTextFile(const std::filesystem::path& path, std::string_view text)
+{
+	const std::string native = path.string();
+	Euph::Io::File file(native.c_str(), Elv::Io::Mode::WRITE);
+	if (!text.empty())
+		(void)file.write(text.data(), 1, text.size());
 }
 
 std::string trim(std::string text)
@@ -383,17 +401,13 @@ std::vector<CandidateSignature> swigCandidates(const std::filesystem::path& head
 			+ "' 2>&1";
 	const int status = std::system(command.c_str());
 	if (status != 0) {
-		std::ifstream log(logPath);
-		std::ostringstream text;
-		text << log.rdbuf();
-		error = "swig failed: " + text.str();
+		error = "swig failed: " + readTextFile(logPath);
 		std::filesystem::remove(xmlPath);
 		std::filesystem::remove(logPath);
 		return {};
 	}
 
-	std::ifstream xml(xmlPath);
-	if (!xml) {
+	if (!std::filesystem::exists(xmlPath)) {
 		error = "cannot read swig output: " + xmlPath.string();
 		std::filesystem::remove(xmlPath);
 		std::filesystem::remove(logPath);
@@ -402,6 +416,7 @@ std::vector<CandidateSignature> swigCandidates(const std::filesystem::path& head
 
 	std::vector<CandidateSignature> candidates;
 	std::vector<std::string> includes;
+	std::istringstream xml(readTextFile(xmlPath));
 	std::string line;
 	bool pendingInclude = false;
 	bool inCdecl = false;
@@ -532,8 +547,7 @@ std::vector<CandidateSignature> glueCandidates(const std::filesystem::path& sour
 	const std::filesystem::path compileLog = dir / "compile.log";
 	const std::filesystem::path runLog = dir / "run.log";
 	{
-		std::ofstream out(driver, std::ios::binary);
-		out << "#include <glue/declarations.h>\n"
+		writeTextFile(driver, "#include <glue/declarations.h>\n"
 			   "#include <glue/context.h>\n"
 			   "#include <iostream>\n\n"
 			   "glue::MapValue wasmjit_bindings();\n\n"
@@ -545,7 +559,7 @@ std::vector<CandidateSignature> glueCandidates(const std::filesystem::path& sour
 			   "\tglue::DeclarationPrinter printer;\n"
 			   "\tprinter.init();\n"
 			   "\tprinter.print(std::cout, map, &context);\n"
-			   "}\n";
+			   "}\n");
 	}
 
 	std::string compile = "g++ -std=c++2a";

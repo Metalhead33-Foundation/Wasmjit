@@ -27,11 +27,26 @@
   would be a lie (docs/proposals/BIG_ENDIAN.md `BE-2`): it joined the exported
   surface in the commit that made one backend enforce it and the others refuse
   (`BE-3`, `BE-4`, `BED4`).
+
+  \section wasm_byte_order_reuse What this is built from
+
+  | Need | Existing owner | Not invented here |
+  |---|---|---|
+  | the host's byte order | `Elv::Util::Endian::Native` (`Elvavena/Util/ElvEndianness.hpp`), which `nativeByteOrder()` returns | a second `__BYTE_ORDER__` derivation |
+  | reversing a 16/32/64-bit value | `byteSwap` | `_endianness_swp<T>`'s `union` type-pun, which `constexpr` cannot evaluate |
+
+  `ByteOrder` is an exported enum with **fixed values** (`Little = 0`,
+  `Big = 1`) and appears in `ByteOrderDecision`, so the public spelling cannot
+  be `Elv::Util::Endian` — that would couple a frozen surface to MhLib's enum
+  numbering (`extern/MhLib/docs/REUSE.md` §3 case 3). The conversion is
+  `constexpr` here and is not there, which is case 4. The *detection* is not a
+  divergence at all, and this header asks the owner for it.
 */
 
 WASMJIT_VISIBLE_BEGIN
 
 #include "WasmApi.hpp"
+#include <Elvavena/Util/ElvEndianness.hpp>
 #include <cstdint>
 #include <string_view>
 
@@ -56,12 +71,9 @@ constexpr ByteOrder guestByteOrder() noexcept
  \return `ByteOrder::Big` on a big-endian target, `ByteOrder::Little` otherwise. */
 constexpr ByteOrder nativeByteOrder() noexcept
 {
-#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) \
-		&& (__BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
-	return ByteOrder::Big;
-#else
-	return ByteOrder::Little;
-#endif
+	return Elv::Util::Endian::Native == Elv::Util::Endian::Big
+			? ByteOrder::Big
+			: ByteOrder::Little;
 }
 
 /** \brief Tests whether guest and host byte order agree.

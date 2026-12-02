@@ -1,6 +1,7 @@
 #include "WasmComponent.hpp"
 #include "WasmSafety.hpp"
 #include "WasmStore.hpp"
+#include <Elvavena/Io/ElvDataStream.hpp>
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
 #include <cstddef>
 #include <optional>
@@ -109,39 +110,42 @@ std::string Component::componentName() const
 				|| section.name != "component-name")
 			continue;
 		const std::vector<uint8_t>& data = section.data;
-		std::size_t position = 0;
+		// The payload is a byte string with varint-prefixed fields; the shared
+		// device and decoder do the reading (`extern/MhLib/docs/REUSE.md` §7.1).
+		Euph::Io::ConstBufferDevice device(
+			Euph::Io::ConstBufferDevice::span_cast(
+				std::span<const uint8_t>(data.data(), data.size())));
+		const auto position = [&]() {
+			return static_cast<std::uint32_t>(device.tell());
+		};
 		const auto readU32 = [&](uint32_t& value) {
-			value = 0;
-			unsigned shift = 0;
-			while (position < data.size()) {
-				const uint8_t byte = data[position++];
-				value |= static_cast<uint32_t>(byte & 0x7f) << shift;
-				if ((byte & 0x80) == 0)
-					return true;
-				shift += 7;
-				if (shift >= 35)
-					return false;
+			try {
+				value = Elv::Io::readULEB128<uint32_t>(device);
+				return true;
+			} catch (const std::exception&) {
+				return false;
 			}
-			return false;
 		};
 		uint32_t payloadNameLength = 0;
 		if (!readU32(payloadNameLength)
-				|| payloadNameLength > data.size() - position)
+				|| payloadNameLength > data.size() - position())
 			return {};
-		position += payloadNameLength;
+		if (device.seek(static_cast<long>(payloadNameLength),
+					Elv::Io::SeekOrigin::CUR) != 0)
+			return {};
 		uint32_t subsection = 0;
 		uint32_t subsectionSize = 0;
 		if (!readU32(subsection) || !readU32(subsectionSize)
-				|| subsectionSize > data.size() - position)
+				|| subsectionSize > data.size() - position())
 			return {};
 		if (subsection != 0)
 			continue;
-		const std::size_t end = position + subsectionSize;
+		const std::size_t end = position() + subsectionSize;
 		uint32_t nameLength = 0;
-		if (!readU32(nameLength) || position > end
-				|| nameLength > end - position)
+		if (!readU32(nameLength) || position() > end
+				|| nameLength > end - position())
 			return {};
-		return std::string(reinterpret_cast<const char*>(data.data() + position),
+		return std::string(reinterpret_cast<const char*>(data.data() + position()),
 				nameLength);
 	}
 	return {};
@@ -174,7 +178,8 @@ void Component::parseSections(Elv::Io::Device& file, std::optional<uint64_t> end
 
 		// Read the section id and the size LEB byte-by-byte so a truncated
 		// multi-byte size cannot run past the device (SAFETY §2). The previous
-		// `DWasmStream >> Leb` indexed an empty span on a one-byte tail.
+		// `DWasmStream >> Leb` indexed an empty span on a one-byte tail; the
+		// shared `readULEB128` is the byte-at-a-time reader that cannot.
 		const auto readHeaderByte = [&]() -> uint8_t {
 			const long at = file.tell();
 			if (limit != 0 && (at < 0 || static_cast<uint64_t>(at) >= limit))
@@ -186,16 +191,12 @@ void Component::parseSections(Elv::Io::Device& file, std::optional<uint64_t> end
 		};
 		const uint8_t id = readHeaderByte();
 		uint32_t size = 0;
-		uint32_t shift = 0;
-		uint8_t byte = 0;
-		do {
-			byte = readHeaderByte();
-			if (shift >= 35)
-				throw std::runtime_error(
-						"component parse: section size LEB is too long");
-			size |= static_cast<uint32_t>(byte & 0x7f) << shift;
-			shift += 7;
-		} while (byte & 0x80);
+		try {
+			size = Elv::Io::readULEB128<uint32_t>(file);
+		} catch (const std::exception& error) {
+			throw std::runtime_error(
+					std::string("component parse: section size: ") + error.what());
+		}
 		if (id > static_cast<uint8_t>(ComponentSectionType::Value))
 			throw std::runtime_error("malformed component section id " +
 					std::to_string(id));

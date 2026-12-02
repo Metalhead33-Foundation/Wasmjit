@@ -29,6 +29,8 @@ typedef struct _ffi_type ffi_type;
 #include <unordered_map>
 #include <vector>
 
+#include <Elvavena/Util/ElvStringhashMap.hpp>
+
 #include "WasmComponentInstance.hpp"
 #include "WasmModuleInstance.hpp"
 #include "WasmTrap.hpp"
@@ -111,7 +113,7 @@ private:
 	ModuleInstance* instance_ = nullptr; //!< Borrowed instance.
 	std::vector<ModuleFfiEntry> entries_; //!< Entries in export order.
 	std::vector<void*> cifs_; //!< One prepared ffi_cif per entry, type-erased.
-	std::unordered_map<std::string, std::size_t> byName_; //!< Name to entry index.
+	Elv::Util::UnorderedStrMap<std::size_t> byName_; //!< Name to entry index, transparent.
 };
 
 namespace Detail {
@@ -212,7 +214,7 @@ public:
 private:
 	ComponentInstanceHandle* instance_ = nullptr; //!< Borrowed instance.
 	std::vector<ComponentFfiEntry> entries_; //!< Entries in export order.
-	std::unordered_map<std::string, std::size_t> byName_; //!< Name to entry index.
+	Elv::Util::UnorderedStrMap<std::size_t> byName_; //!< Name to entry index, transparent.
 };
 
 } // namespace WASM

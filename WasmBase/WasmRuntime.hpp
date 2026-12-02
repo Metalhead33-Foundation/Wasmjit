@@ -38,6 +38,7 @@ WASMJIT_VISIBLE_BEGIN
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <Elvavena/Util/ElvScopeGuard.hpp>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -428,10 +429,10 @@ Ret Runtime::callExport(ModuleInstance& instance, std::string_view name, Args&&.
 		throw std::runtime_error("the instance is already executing a call; concurrent"
 				" execution of one instance is not supported (ConcurrencyModel::Single,"
 				" docs/proposals/THREADS.md MF-2)");
-	struct CallGuard {
-		ModuleInstance& instance; //!< The instance whose call slot this guard holds.
-		~CallGuard() { instance.leaveCall(); }
-	} guard{ instance };
+	//! The call slot is a scope, not a type (`extern/MhLib/docs/REUSE.md` §7.1):
+	//! `ElvScopeGuard.hpp` already spells "run this on scope exit".
+	auto guard = Elv::Util::atScopeExit()
+			+ [&instance]() noexcept { instance.leaveCall(); };
 	return WASM::callCallable<Ret>(*callable, std::forward<Args>(args)...);
 }
 
@@ -451,10 +452,9 @@ void Runtime::callExportWithResults(ModuleInstance& instance, std::string_view n
 		throw std::runtime_error("the instance is already executing a call; concurrent"
 				" execution of one instance is not supported (ConcurrencyModel::Single,"
 				" docs/proposals/THREADS.md MF-2)");
-	struct CallGuard {
-		ModuleInstance& instance; //!< The instance whose call slot this guard holds.
-		~CallGuard() { instance.leaveCall(); }
-	} guard{ instance };
+	//! The call slot is a scope, not a type (`extern/MhLib/docs/REUSE.md` §7.1).
+	auto guard = Elv::Util::atScopeExit()
+			+ [&instance]() noexcept { instance.leaveCall(); };
 	WASM::callCallableWithResults(*callable, results, std::forward<Args>(args)...);
 }
 

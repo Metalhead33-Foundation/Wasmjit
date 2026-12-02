@@ -4,10 +4,8 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
-#include <fstream>
 #include <memory>
 #include <span>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -128,8 +126,7 @@ void runCppAdapterConformance(const char* moduleName, const std::string& mainSou
 
 	const auto write = [&](std::string_view name, const std::string& text) {
 		const std::filesystem::path path = dir / std::string(name);
-		std::ofstream out(path, std::ios::binary);
-		out << text;
+		writeTextFile(path, text);
 		return path;
 	};
 	write("adapter.h", WASM::Bindings::emit(schema, WASM::Bindings::Language::CHeader));
@@ -181,10 +178,13 @@ std::string childSanitizerFlags()
 
 std::string readText(const std::filesystem::path& path)
 {
-	std::ifstream in(path, std::ios::binary);
-	std::ostringstream out;
-	out << in.rdbuf();
-	return out.str();
+	try {
+		return readTextFile(path.string());
+	} catch (const std::exception&) {
+		// A dump of a file a tool has not written yet is empty, not fatal: this
+		// helper feeds `INFO(...)` before and after a child process runs.
+		return {};
+	}
 }
 
 bool haveTool(const char* probe)
@@ -302,8 +302,7 @@ TEST_CASE("g2h Rust emits Wasm import declarations", "[bindings]")
 		const std::filesystem::path library = dir / "asmjit_i32_import.rlib";
 		const std::filesystem::path log = dir / "rustc-g2h.log";
 		{
-			std::ofstream out(source, std::ios::binary);
-			out << rust;
+			writeTextFile(source, rust);
 		}
 		const std::string command = "rustc --crate-type lib --edition 2021 \""
 				+ source.string() + "\" -o \"" + library.string() + "\" > \""
@@ -495,14 +494,10 @@ TEST_CASE("the generated C header and Rust module compile", "[bindings]")
 	REQUIRE(headerText.find("#ifdef __cplusplus\n}\n#endif")
 			!= std::string::npos);
 	{
-		std::ofstream header(headerPath, std::ios::binary);
-		header << headerText;
-		std::ofstream source(cSourcePath, std::ios::binary);
-		source << "#include \"wasm_js_string_length.h\"\nint main(void) { return 0; }\n";
-		std::ofstream cppSource(cppSourcePath, std::ios::binary);
-		cppSource << "#include \"wasm_js_string_length.h\"\nint main() { return 0; }\n";
-		std::ofstream rust(rustPath, std::ios::binary);
-		rust << WASM::Bindings::emitRustModule(schema);
+		writeTextFile(headerPath, headerText);
+		writeTextFile(cSourcePath, "#include \"wasm_js_string_length.h\"\nint main(void) { return 0; }\n");
+		writeTextFile(cppSourcePath, "#include \"wasm_js_string_length.h\"\nint main() { return 0; }\n");
+		writeTextFile(rustPath, WASM::Bindings::emitRustModule(schema));
 	}
 
 	if (haveTool("gcc --version > /dev/null 2>&1")) {
@@ -607,9 +602,8 @@ TEST_CASE("producer toolchain evidence is recorded", "[bindings]")
 
 	const std::filesystem::path path = bindingsDir() / "toolchain.txt";
 	{
-		std::ofstream out(path, std::ios::binary);
-		out << "# Binding producer evidence, 2026-11-04 host.\n"
-			   "# wasm-opt flags used by [bindings]: --all-features -O2\n";
+		writeTextFile(path, "# Binding producer evidence, 2026-11-04 host.\n"
+			   "# wasm-opt flags used by [bindings]: --all-features -O2\n");
 	}
 	for (const char* command : { "wasm-opt --version", "wasm-tools --version",
 			"wat2wasm --version", "clang --version", "rustc --version",
@@ -638,8 +632,7 @@ TEST_CASE("the remaining language emitters produce declarations", "[bindings]")
 
 	const auto write = [&](std::string_view name, const std::string& text) {
 		const std::filesystem::path path = dir / std::string(name);
-		std::ofstream out(path, std::ios::binary);
-		out << text;
+		writeTextFile(path, text);
 		return path;
 	};
 	const auto run = [&](const std::string& command,
@@ -742,10 +735,8 @@ TEST_CASE("the remaining language emitters produce declarations", "[bindings]")
 		const std::filesystem::path goDir = dir / "gopkg";
 		std::filesystem::create_directories(goDir);
 		{
-			std::ofstream mod(goDir / "go.mod", std::ios::binary);
-			mod << "module example.com/bindings\n\ngo 1.24\n";
-			std::ofstream source(goDir / "bindings.go", std::ios::binary);
-			source << go;
+			writeTextFile(goDir / "go.mod", "module example.com/bindings\n\ngo 1.24\n");
+			writeTextFile(goDir / "bindings.go", go);
 		}
 		const auto log = dir / "go-build.log";
 		REQUIRE(run("cd \"" + goDir.string()
@@ -861,8 +852,7 @@ TEST_CASE("component schemas feed the language emitters", "[bindings]")
 
 	const auto write = [&](std::string_view name, const std::string& text) {
 		const std::filesystem::path path = dir / std::string(name);
-		std::ofstream out(path, std::ios::binary);
-		out << text;
+		writeTextFile(path, text);
 		return path;
 	};
 	const auto run = [&](const std::string& command,
@@ -933,10 +923,8 @@ TEST_CASE("component schemas feed the language emitters", "[bindings]")
 		const std::filesystem::path goDir = dir / "componentgopkg";
 		std::filesystem::create_directories(goDir);
 		{
-			std::ofstream mod(goDir / "go.mod", std::ios::binary);
-			mod << "module example.com/componentbindings\n\ngo 1.24\n";
-			std::ofstream source(goDir / "bindings.go", std::ios::binary);
-			source << go;
+			writeTextFile(goDir / "go.mod", "module example.com/componentbindings\n\ngo 1.24\n");
+			writeTextFile(goDir / "bindings.go", go);
 		}
 		const auto log = dir / "go-component.log";
 		REQUIRE(run("cd \"" + goDir.string()
@@ -1232,11 +1220,10 @@ TEST_CASE("SWIG candidates are validated against the engine schema", "[bindings]
 	std::filesystem::create_directories(dir);
 	const std::filesystem::path header = dir / "candidates.h";
 	{
-		std::ofstream out(header, std::ios::binary);
-		out << "#include <cstdint>\n"
+		writeTextFile(header, "#include <cstdint>\n"
 			   "int32_t add(int32_t a, int32_t b);\n"
 			   "int32_t div_s(int32_t a, int32_t b);\n"
-			   "int32_t sub(int32_t a);\n";
+			   "int32_t sub(int32_t a);\n");
 	}
 
 	const WASM::Module module = loadTestModule("asmjit_i32_basic");
@@ -1286,8 +1273,7 @@ TEST_CASE("Glue candidates are validated against the engine schema", "[bindings]
 	std::filesystem::create_directories(dir);
 	const std::filesystem::path source = dir / "glue_bindings.cpp";
 	{
-		std::ofstream out(source, std::ios::binary);
-		out << "#include <glue/value.h>\n"
+		writeTextFile(source, "#include <glue/value.h>\n"
 			   "#include <cstdint>\n"
 			   "namespace {\n"
 			   "int32_t add(int32_t a, int32_t b) { return a + b; }\n"
@@ -1301,7 +1287,7 @@ TEST_CASE("Glue candidates are validated against the engine schema", "[bindings]
 			   "\tmap[\"div_s\"] = glue::AnyFunction(div_s);\n"
 			   "\tmap[\"sub\"] = glue::AnyFunction(sub);\n"
 			   "\treturn map;\n"
-			   "}\n";
+			   "}\n");
 	}
 
 	const WASM::Module module = loadTestModule("asmjit_i32_basic");
@@ -1340,12 +1326,11 @@ TEST_CASE("C++ host functions with VMContext* produce a G2H schema", "[bindings]
 	std::filesystem::create_directories(dir);
 	const std::filesystem::path header = dir / "host_functions.h";
 	{
-		std::ofstream out(header, std::ios::binary);
-		out << "#include <cstdint>\n"
+		writeTextFile(header, "#include <cstdint>\n"
 			   "namespace WASM { struct VMContext; }\n"
 			   "/*! Adds two numbers. */\n"
 			   "int32_t host_add(WASM::VMContext*, int32_t a, int32_t b);\n"
-			   "int32_t not_exposed(int32_t a);\n";
+			   "int32_t not_exposed(int32_t a);\n");
 	}
 
 	std::string error;
@@ -1395,8 +1380,7 @@ TEST_CASE("C++ host functions with VMContext* produce a G2H schema", "[bindings]
 				"/usr/local/lib/Glue-1.5/libGlue.a")) {
 		const std::filesystem::path glueSource = dir / "host_glue.cpp";
 		{
-			std::ofstream out(glueSource, std::ios::binary);
-			out << "#include <glue/value.h>\n"
+			writeTextFile(glueSource, "#include <glue/value.h>\n"
 				   "#include <cstdint>\n"
 				   "namespace WASM { struct VMContext; }\n"
 				   "/*! Adds two numbers. */\n"
@@ -1409,7 +1393,7 @@ TEST_CASE("C++ host functions with VMContext* produce a G2H schema", "[bindings]
 				   "\tmap[\"host_add\"] = glue::AnyFunction(host_add);\n"
 				   "\tmap[\"not_exposed\"] = glue::AnyFunction(not_exposed);\n"
 				   "\treturn map;\n"
-				   "}\n";
+				   "}\n");
 		}
 		std::string glueError;
 		const auto glueCandidates =
@@ -1514,21 +1498,15 @@ TEST_CASE("host-side callable typedefs follow the engine ABI", "[bindings]")
 		const std::filesystem::path dir = bindingsDir() / "cpp-callables";
 		std::filesystem::create_directories(dir);
 		{
-			std::ofstream out(dir / "wasmjit_asmjit_i32_basic_callables.hpp",
-					std::ios::binary);
-			out << header;
-			std::ofstream sourceOut(dir / "callables.cpp", std::ios::binary);
-			sourceOut << source;
+			writeTextFile(dir / "wasmjit_asmjit_i32_basic_callables.hpp", header);
+			writeTextFile(dir / "callables.cpp", source);
 		}
 		const std::filesystem::path sourceRoot =
 				std::filesystem::path(WASM_TESTSUITE_SOURCE_DIR).parent_path()
 						.parent_path();
 		{
-			std::ofstream out(dir / "wasmjit_wasm_js_string_length_callables.hpp",
-					std::ios::binary);
-			out << importHeader;
-			std::ofstream stubOut(dir / "import_stubs.cpp", std::ios::binary);
-			stubOut << importSource;
+			writeTextFile(dir / "wasmjit_wasm_js_string_length_callables.hpp", importHeader);
+			writeTextFile(dir / "import_stubs.cpp", importSource);
 		}
 		const std::filesystem::path importLog = dir / "g++-import-stubs.log";
 		const std::string compileImports = "g++ -std=c++2a -fsyntax-only -I\"" + dir.string()
@@ -1573,8 +1551,7 @@ TEST_CASE("generated h2g callable loader resolves guest exports", "[bindings]")
 			loadTestModule("asmjit_i32_basic"), testStore().types(),
 			WASM::Bindings::Direction::HostToGuest, "asmjit_i32_basic");
 	const auto write = [&](std::string_view name, const std::string& text) {
-		std::ofstream out(dir / std::string(name), std::ios::binary);
-		out << text;
+		writeTextFile(dir / std::string(name), text);
 	};
 	write("wasmjit_asmjit_i32_basic_callables.hpp",
 			WASM::Bindings::emit(schema, WASM::Bindings::Language::CppTypedefs));
@@ -1716,12 +1693,11 @@ TEST_CASE("WIT JSON and WIT text are binding-schema inputs", "[bindings]")
 	if (haveTool("command -v wasm-tools > /dev/null 2>&1")) {
 		const std::filesystem::path path = bindingsDir() / "wit-input.wit";
 		{
-			std::ofstream out(path, std::ios::binary);
-			out << "package test:demo@0.1.0;\n"
+			writeTextFile(path, "package test:demo@0.1.0;\n"
 				   "world demo {\n"
 				   "  import host-add: func(a: u32, b: u32) -> u32;\n"
 				   "  export run: func(x: u32) -> u32;\n"
-				   "}\n";
+				   "}\n");
 		}
 		const auto fromText = WASM::Bindings::witSchemaFromFile(path,
 				WASM::Bindings::Direction::Complete, "demo", "demo", false,
@@ -2201,8 +2177,7 @@ TEST_CASE("WIT output is accepted by wasm-tools", "[bindings]")
 	const std::filesystem::path path = std::filesystem::temp_directory_path()
 			/ "wasmjit-wit-emitted.wit";
 	{
-		std::ofstream out(path, std::ios::binary);
-		out << emitted;
+		writeTextFile(path, emitted);
 	}
 	const std::filesystem::path log = std::filesystem::temp_directory_path()
 			/ "wasmjit-wit-emitted.log";
@@ -2233,8 +2208,7 @@ TEST_CASE("WITX preserves Preview 1 parameter names", "[bindings]")
 	const std::filesystem::path path = std::filesystem::temp_directory_path()
 			/ "wasmjit-test-preview1.witx";
 	{
-		std::ofstream out(path, std::ios::binary);
-		out << source;
+		writeTextFile(path, source);
 	}
 	std::string error;
 	const auto schema = WASM::Bindings::witxSchemaFromFile(path,
@@ -2255,8 +2229,7 @@ TEST_CASE("WITX preserves Preview 1 parameter names", "[bindings]")
 	const std::filesystem::path roundtrip = std::filesystem::temp_directory_path()
 			/ "wasmjit-test-preview1-roundtrip.witx";
 	{
-		std::ofstream out(roundtrip, std::ios::binary);
-		out << emitted;
+		writeTextFile(roundtrip, emitted);
 	}
 	const auto reparsed = WASM::Bindings::witxSchemaFromFile(roundtrip,
 			WASM::Bindings::Direction::Complete, "", error);
@@ -2268,8 +2241,7 @@ TEST_CASE("WITX preserves Preview 1 parameter names", "[bindings]")
 	const std::filesystem::path malformed = std::filesystem::temp_directory_path()
 			/ "wasmjit-test-malformed.witx";
 	{
-		std::ofstream out(malformed, std::ios::binary);
-		out << ")";
+		writeTextFile(malformed, ")");
 	}
 	const auto rejected = WASM::Bindings::witxSchemaFromFile(malformed,
 			WASM::Bindings::Direction::Complete, "", error);
@@ -2977,17 +2949,14 @@ TEST_CASE("the generated externref object header compiles as C and C++",
 	const std::filesystem::path cLogPath = dir / "gcc.log";
 	const std::filesystem::path cppLogPath = dir / "g++.log";
 	{
-		std::ofstream header(headerPath, std::ios::binary);
-		header << WASM::Bindings::emit(schema, WASM::Bindings::Language::CHeader);
-		std::ofstream cSource(cSourcePath, std::ios::binary);
-		cSource << "#include \"demo.h\"\nint main(void) { return 0; }\n";
-		std::ofstream cppSource(cppSourcePath, std::ios::binary);
-		cppSource << "#include \"demo.h\"\n"
+		writeTextFile(headerPath, WASM::Bindings::emit(schema, WASM::Bindings::Language::CHeader));
+		writeTextFile(cSourcePath, "#include \"demo.h\"\nint main(void) { return 0; }\n");
+		writeTextFile(cppSourcePath, "#include \"demo.h\"\n"
 				   "int main()\n{\n"
 				   "\tDemoSessionV1 session;\n"
 				   "\tif (session) return 1;          // false: no reference yet\n"
 				   "\tDemoSessionV1 copy = session;   // copies, does not own\n"
-				   "\treturn copy.self() == nullptr ? 0 : 2;\n}\n";
+				   "\treturn copy.self() == nullptr ? 0 : 2;\n}\n");
 	}
 
 	if (haveTool("gcc --version > /dev/null 2>&1")) {
@@ -3136,10 +3105,8 @@ TEST_CASE("the owning externref wrapper destroys exactly once", "[bindings][obje
 	const std::filesystem::path logPath = dir / "g++.log";
 	const std::filesystem::path binaryPath = dir / "demo";
 	{
-		std::ofstream header(headerPath, std::ios::binary);
-		header << WASM::Bindings::emit(schema, WASM::Bindings::Language::CHeader);
-		std::ofstream unit(sourcePath, std::ios::binary);
-		unit << R"(#include "demo.h"
+		writeTextFile(headerPath, WASM::Bindings::emit(schema, WASM::Bindings::Language::CHeader));
+		writeTextFile(sourcePath, R"(#include "demo.h"
 #include <cstdint>
 #include <utility>
 
@@ -3179,7 +3146,7 @@ int main()
                                              // destructor does nothing
     return 0;
 }
-)";
+)");
 	}
 	const std::string compile = "g++ -std=c++2a -I\"" + dir.string() + "\" \""
 			+ sourcePath.string() + "\" -o \"" + binaryPath.string() + "\" > \""
@@ -3550,12 +3517,10 @@ TEST_CASE("generated object bindings compile and their WIT is accepted", "[bindi
 	const std::filesystem::path witLogPath = dir / "demo_objects_wit.log";
 
 	{
-		std::ofstream header(headerPath, std::ios::binary);
-		header << WASM::Bindings::emitCHeader(schema);
+		writeTextFile(headerPath, WASM::Bindings::emitCHeader(schema));
 		// A translation unit that really uses the table: a declaration that is
 		// merely included and never referenced proves too little.
-		std::ofstream source(cSourcePath, std::ios::binary);
-		source << "#include \"demo_objects.h\"\n"
+		writeTextFile(cSourcePath, "#include \"demo_objects.h\"\n"
 				  "static const wasmjit_object_meta* demo_meta(void)\n"
 				  "{\n"
 				  "    return &wasmjit_object_demo_widget_v1_meta;\n"
@@ -3580,11 +3545,9 @@ TEST_CASE("generated object bindings compile and their WIT is accepted", "[bindi
 				  "            + demo_meta()->property_count\n"
 				  "            + (unsigned)demo_handle()\n"
 				  "            + (unsigned)sizeof(WASMJIT_OBJECT_DEMO_WIDGET_V1_PROP_STATUS_GET));\n"
-				  "}\n";
-		std::ofstream rust(rustPath, std::ios::binary);
-		rust << WASM::Bindings::emitRustModule(schema);
-		std::ofstream wit(witPath, std::ios::binary);
-		wit << WASM::Bindings::emit(schema, WASM::Bindings::Language::Wit);
+				  "}\n");
+		writeTextFile(rustPath, WASM::Bindings::emitRustModule(schema));
+		writeTextFile(witPath, WASM::Bindings::emit(schema, WASM::Bindings::Language::Wit));
 	}
 
 	if (haveTool("gcc --version > /dev/null 2>&1")) {
@@ -3605,8 +3568,7 @@ TEST_CASE("generated object bindings compile and their WIT is accepted", "[bindi
 		const std::filesystem::path binary = dir / "demo_objects_wrapper";
 		const std::filesystem::path cppLogPath = dir / "demo_objects_gxx.log";
 		{
-			std::ofstream source(cppPath, std::ios::binary);
-			source << R"cpp(#include "demo_objects.h"
+			writeTextFile(cppPath, R"cpp(#include "demo_objects.h"
 #include <cstdint>
 #include <type_traits>
 #include <utility>
@@ -3732,7 +3694,7 @@ int main()
     if (nodeReleases != 1) return 21;
     return 0;
 }
-)cpp";
+)cpp");
 		}
 		const std::string compile = "g++ -std=c++17 -Wall -Wextra -I\"" + dir.string()
 				+ "\" \"" + cppPath.string() + "\" -o \"" + binary.string()

@@ -3,11 +3,12 @@
 #include <algorithm>
 #include <cstddef>
 #include <filesystem>
-#include <fstream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "helper.hpp"
 
 // Populated by Test.pro. The scanned directories live next to Test/ in the
 // source tree, not in the shadow build directory.
@@ -16,16 +17,6 @@
 #endif
 
 namespace {
-
-std::string readTextFile(const std::filesystem::path& path)
-{
-	std::ifstream stream(path, std::ios::binary);
-	if (!stream)
-		throw std::runtime_error("cannot open '" + path.string() + "'");
-	std::stringstream buffer;
-	buffer << stream.rdbuf();
-	return buffer.str();
-}
 
 // Every `.h`/`.hpp` under `directory`, recursively, in a stable order.
 std::vector<std::filesystem::path> findHeaders(const std::filesystem::path& directory)

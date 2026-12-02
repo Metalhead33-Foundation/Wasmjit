@@ -332,6 +332,14 @@ struct DiagnosticState {
 	//! Monotonic counter stamped onto each emitted record.
 	std::uint32_t sequence = 0;
 	//! The ring's records, oldest first.
+	//!
+	//! A `std::vector` and not `Elv::Util::RingBuffer`, although `RingBuffer`
+	//! owns "bounded history" (`extern/MhLib/docs/REUSE.md` §7.1). The contract
+	//! here is a *contiguous, oldest-first* view: `records` is public and
+	//! `recentDiagnostics()` hands out a `std::span` over it, while `RingBuffer`
+	//! stores `std::optional` slots and cannot back a contiguous span without a
+	//! copy per call. That is `REUSE.md` §3 case 4, not a forgotten row; the
+	//! store is `reserve`d to `capacity` so the steady state does not relocate.
 	std::vector<Diagnostic> records;
 	//! When true, one ANSI/emoji line is written to stderr per host-log record.
 	//! The record id family is `WASM.EXECUTE.LOG.*`. Off by default: the core

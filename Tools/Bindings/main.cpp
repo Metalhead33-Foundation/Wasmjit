@@ -8,7 +8,6 @@
 #include "WasmBase/WasmStore.hpp"
 
 #include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -17,6 +16,16 @@
 #include <vector>
 
 namespace {
+
+//! Reads a whole file (`Euphemy/Io` owns the file itself; the tool does not).
+std::string readWholeFile(const std::string& path)
+{
+	Euph::Io::File file(path.c_str(), Elv::Io::Mode::READ);
+	std::string text(file.size(), '\0');
+	if (!text.empty())
+		text.resize(file.read(text.data(), 1, text.size()));
+	return text;
+}
 
 std::string rejectedWitFeature(const WASM::Bindings::Schema& schema,
 		bool rejectAsync, bool rejectUnstable)
@@ -255,11 +264,8 @@ int main(int argc, char** argv)
 			text = wantSchema ? schema.toJson().dump(2) + "\n"
 						  : WASM::Bindings::emit(schema, language);
 		} else if (schemaInput) {
-			std::ifstream stream(input, std::ios::binary);
-			if (!stream)
-				throw std::runtime_error("cannot open schema '" + input + "'");
 			nlohmann::ordered_json imported;
-			stream >> imported;
+			imported = nlohmann::ordered_json::parse(readWholeFile(input));
 			WASM::Bindings::Schema schema =
 					WASM::Bindings::projectSchema(
 							WASM::Bindings::Schema::fromJson(imported), direction);
@@ -321,11 +327,13 @@ int main(int argc, char** argv)
 		std::cout << text;
 		return 0;
 	}
-	std::ofstream out(outputPath, std::ios::binary);
-	if (!out) {
+	try {
+		Euph::Io::File out(outputPath.c_str(), Elv::Io::Mode::WRITE);
+		if (!text.empty())
+			(void)out.write(text.data(), 1, text.size());
+	} catch (const std::exception&) {
 		std::cerr << "wasmjit-bindings: cannot open '" << outputPath << "'\n";
 		return 1;
 	}
-	out << text;
-	return out ? 0 : 1;
+	return 0;
 }
