@@ -715,6 +715,16 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | 6 | `CEXP` | 11 `export` | typed `ComponentExport` table |
 | 8 | `CVAL` | 12 `value` | typed `ValueDecl` table |
 
+**`Custom` stays raw, and that is the answer, not an omission.** A custom section is
+`id 0` plus a name and an opaque payload; the payload has no schema the container
+could type, and the name is the only structured part of it. The parser already keeps
+the body — `ComponentSection::data` exists for exactly this reason — so the bytes
+round-trip losslessly through `CRAW` today. Typing the wrapper would buy a queryable
+name and cost a second spelling of a section the engine treats as opaque; the place
+it earns its keep is `MWA-3`'s `strict`/`compact` modes, where metadata is *kept or
+dropped by kind* (`NAME` in §10.2), and that decision belongs to the milestone that
+owns metadata retention rather than to this codec.
+
 **The typed envelope.** Every typed payload is the same four parts:
 
 | Part | Width | Meaning |
