@@ -110,6 +110,7 @@ TEST_CASE("managed container: a packed component decodes to the same model",
 			CHECK(decoded->instances.size() == original.instances.size());
 			CHECK(decoded->aliases.size() == original.aliases.size());
 			CHECK(decoded->starts.size() == original.starts.size());
+			CHECK(decoded->canons.size() == original.canons.size());
 			// The string pool is the only place a name can be lost: compare every one.
 			const std::size_t imports = std::min(original.imports.size(), decoded->imports.size());
 			for (std::size_t i = 0; i < imports; ++i)
@@ -279,6 +280,9 @@ TEST_CASE("managed container: record-only sections are typed, whatever the fixtu
 					break;
 				case WASM::ComponentSectionType::Export:
 					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Exports));
+					break;
+				case WASM::ComponentSectionType::Canon:
+					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Canons));
 					break;
 				default:
 					CHECK(chunk.kind == WASM::Managed::ChunkKind::RawSection);

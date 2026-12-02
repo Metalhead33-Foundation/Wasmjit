@@ -338,6 +338,41 @@ std::vector<std::byte> encodeExports(const std::vector<ComponentExport>& records
 			rowsDevice.getBuffer());
 }
 
+// A core value type as it appears inside a canon: opcode, heap index, flags.
+void writeCanonValueType(LittleWriter& stream, const ValueType& type)
+{
+	stream << static_cast<uint8_t>(type.opcode) << type.heapType
+			<< static_cast<uint8_t>(type.isExact ? 1 : 0)
+			<< static_cast<uint8_t>(type.isShared ? 1 : 0);
+}
+
+std::vector<std::byte> encodeCanons(const std::vector<Canon>& records)
+{
+	const PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const Canon& record : records) {
+		rows << static_cast<uint8_t>(record.kind) << record.coreFuncIndex
+				<< record.funcIndex << record.typeIndex << record.coreTypeIndex
+				<< record.tableIndex << record.memoryIndex << record.contextIndex;
+		writeCanonValueType(rows, record.contextType);
+		rows << static_cast<uint32_t>(record.opts.size());
+		for (const CanonOpt& opt : record.opts)
+			rows << static_cast<uint8_t>(opt.kind) << opt.index;
+		rows << static_cast<uint32_t>(record.results.size());
+		for (const ComponentValueType& result : record.results)
+			writeComponentValueType(rows, result);
+		rows << static_cast<uint8_t>(record.async ? 1 : 0);
+		if (record.async)
+			rows << static_cast<uint8_t>(*record.async ? 1 : 0);
+		rows << static_cast<uint8_t>(record.shared ? 1 : 0);
+		if (record.shared)
+			rows << static_cast<uint8_t>(*record.shared ? 1 : 0);
+	}
+	return typedPayload(static_cast<uint32_t>(records.size()), pool,
+			rowsDevice.getBuffer());
+}
+
 // Which sections have a typed form, and only when the component holds exactly
 // one section of that kind (the typed chunk carries no per-section count).
 ChunkKind typedKindFor(ComponentSectionType type, bool unique)
@@ -349,6 +384,7 @@ ChunkKind typedKindFor(ComponentSectionType type, bool unique)
 	case ComponentSectionType::Instance: return ChunkKind::Instances;
 	case ComponentSectionType::Alias: return ChunkKind::Aliases;
 	case ComponentSectionType::Start: return ChunkKind::Starts;
+	case ComponentSectionType::Canon: return ChunkKind::Canons;
 	case ComponentSectionType::Import: return ChunkKind::Imports;
 	case ComponentSectionType::Export: return ChunkKind::Exports;
 	default: return ChunkKind::RawSection;
@@ -699,6 +735,80 @@ std::vector<ComponentExport> decodeExports(const TypedTable& table)
 	return records;
 }
 
+ValueType readCanonValueType(LittleReader& stream)
+{
+	ValueType type;
+	uint8_t opcode = 0, exact = 0, shared = 0;
+	stream >> opcode >> type.heapType >> exact >> shared;
+	if (exact > 1 || shared > 1)
+		refuse("invalid value-type flags in a typed chunk");
+	type.opcode = static_cast<ValueTypeCode>(opcode);
+	type.isExact = exact == 1;
+	type.isShared = shared == 1;
+	return type;
+}
+
+std::vector<Canon> decodeCanons(const TypedTable& table)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<Canon> records;
+	records.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		Canon record;
+		uint8_t kind = 0;
+		stream >> kind;
+		// The last enumerator is the async thread built-ins; nothing above it exists.
+		if (kind > static_cast<uint8_t>(Canon::Kind::ThreadAvailableParallelism))
+			refuse("invalid canon kind in a typed chunk");
+		record.kind = static_cast<Canon::Kind>(kind);
+		stream >> record.coreFuncIndex >> record.funcIndex >> record.typeIndex
+				>> record.coreTypeIndex >> record.tableIndex >> record.memoryIndex
+				>> record.contextIndex;
+		record.contextType = readCanonValueType(stream);
+		uint32_t count = 0;
+		stream >> count;
+		checkCount(count, table);
+		record.opts.reserve(count);
+		for (uint32_t o = 0; o < count; ++o) {
+			CanonOpt opt;
+			uint8_t optKind = 0;
+			stream >> optKind >> opt.index;
+			if (optKind > static_cast<uint8_t>(CanonOptKind::Callback))
+				refuse("invalid canon option in a typed chunk");
+			opt.kind = static_cast<CanonOptKind>(optKind);
+			record.opts.push_back(opt);
+		}
+		stream >> count;
+		checkCount(count, table);
+		record.results.reserve(count);
+		for (uint32_t r = 0; r < count; ++r)
+			record.results.push_back(readComponentValueType(stream));
+		uint8_t present = 0, value = 0;
+		stream >> present;
+		if (present > 1)
+			refuse("invalid canon async flag in a typed chunk");
+		if (present == 1) {
+			stream >> value;
+			if (value > 1)
+				refuse("invalid canon async flag in a typed chunk");
+			record.async = value == 1;
+		}
+		stream >> present;
+		if (present > 1)
+			refuse("invalid canon shared flag in a typed chunk");
+		if (present == 1) {
+			stream >> value;
+			if (value > 1)
+				refuse("invalid canon shared flag in a typed chunk");
+			record.shared = value == 1;
+		}
+		records.push_back(std::move(record));
+	}
+	expectRowsEnd(device, table);
+	return records;
+}
+
 // Appends one typed chunk to a component, mirroring the parser's
 // `definitions` bookkeeping for that section kind.
 void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
@@ -757,6 +867,15 @@ void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
 			component.exports.push_back(std::move(record));
 			component.definitions.push_back({ ComponentDefinitionKind::Export,
 				static_cast<uint32_t>(component.exports.size() - 1) });
+		}
+		break;
+	}
+	case ChunkKind::Canons: {
+		std::vector<Canon> records = decodeCanons(table);
+		for (Canon& record : records) {
+			component.canons.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::Canon,
+				static_cast<uint32_t>(component.canons.size() - 1) });
 		}
 		break;
 	}
@@ -825,6 +944,9 @@ std::vector<std::byte> encodeComponent(const Component& component,
 			break;
 		case ChunkKind::Exports:
 			payload = encodeExports(component.exports);
+			break;
+		case ChunkKind::Canons:
+			payload = encodeCanons(component.canons);
 			break;
 		case ChunkKind::RawSection:
 			payload = std::move(payloads[i]);
