@@ -448,6 +448,79 @@ std::vector<std::byte> encodeTypes(const Component& component, const TypeStore& 
 			rowsDevice.getBuffer());
 }
 
+// A core type section is syntax as well, and its payload is index-based
+// (`Subtype` names supertypes and the continuation's function type by local
+// index), so it needs no registry accessor at all — only the parser AST, which
+// `releaseParserAst()` clears after validation.
+bool canEncodeCoreTypes(const Component& component)
+{
+	for (const CoreTypeDef& definition : component.coreTypes) {
+		if (definition.kind != CoreTypeDef::Kind::RecType)
+			return false; // a module type keeps its declaration list
+		if (definition.recType.subtypes.empty())
+			return false; // validated: the AST is gone
+	}
+	return true;
+}
+
+void writeStorageType(LittleWriter& stream, const StorageType& storage)
+{
+	stream << static_cast<uint8_t>(storage.isPacked ? 1 : 0);
+	writeCanonValueType(stream, storage.val);
+}
+
+void writeFieldType(LittleWriter& stream, const FieldType& field)
+{
+	writeStorageType(stream, field.storageType);
+	stream << static_cast<uint8_t>(field.isMutable ? 1 : 0);
+}
+
+void writeSubtype(LittleWriter& stream, const Subtype& subtype)
+{
+	stream << static_cast<uint8_t>(subtype.isFinal ? 1 : 0)
+			<< static_cast<uint8_t>(subtype.isShared ? 1 : 0);
+	stream << static_cast<uint32_t>(subtype.supertypeIndices.size());
+	for (const uint32_t index : subtype.supertypeIndices)
+		stream << index;
+	stream << static_cast<uint8_t>(subtype.descriptorIndex ? 1 : 0)
+			<< subtype.descriptorIndex.value_or(0)
+			<< static_cast<uint8_t>(subtype.describesIndex ? 1 : 0)
+			<< subtype.describesIndex.value_or(0);
+	stream << static_cast<uint8_t>(subtype.composite.index());
+	if (const FuncType* func = std::get_if<FuncType>(&subtype.composite)) {
+		stream << static_cast<uint32_t>(func->params.size());
+		for (const StorageType& storage : func->params)
+			writeStorageType(stream, storage);
+		stream << static_cast<uint32_t>(func->results.size());
+		for (const StorageType& storage : func->results)
+			writeStorageType(stream, storage);
+	} else if (const StructType* structure = std::get_if<StructType>(&subtype.composite)) {
+		stream << static_cast<uint32_t>(structure->fields.size());
+		for (const FieldType& field : structure->fields)
+			writeFieldType(stream, field);
+	} else if (const ArrayType* array = std::get_if<ArrayType>(&subtype.composite)) {
+		writeFieldType(stream, array->elementType);
+	} else {
+		stream << std::get<ContType>(subtype.composite).functionTypeIndex;
+	}
+}
+
+std::vector<std::byte> encodeCoreTypes(const Component& component)
+{
+	const PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const CoreTypeDef& definition : component.coreTypes) {
+		rows << static_cast<uint8_t>(definition.kind)
+				<< static_cast<uint8_t>(definition.recType.isRecGroup ? 1 : 0)
+				<< static_cast<uint32_t>(definition.recType.subtypes.size());
+		for (const Subtype& subtype : definition.recType.subtypes)
+			writeSubtype(rows, subtype);
+	}
+	return typedPayload(static_cast<uint32_t>(component.coreTypes.size()), pool,
+			rowsDevice.getBuffer());
+}
+
 // Which sections have a typed form, and only when the component holds exactly
 // one section of that kind (the typed chunk carries no per-section count).
 ChunkKind typedKindFor(ComponentSectionType type, bool unique)
@@ -466,6 +539,7 @@ ChunkKind typedKindFor(ComponentSectionType type, bool unique)
 	case ComponentSectionType::Canon: return ChunkKind::Canons;
 	case ComponentSectionType::Value: return ChunkKind::Values;
 	case ComponentSectionType::Type: return ChunkKind::TypeDefs;
+	case ComponentSectionType::CoreType: return ChunkKind::CoreTypes;
 	case ComponentSectionType::Import: return ChunkKind::Imports;
 	case ComponentSectionType::Export: return ChunkKind::Exports;
 	default: return ChunkKind::RawSection;
@@ -1009,6 +1083,133 @@ std::vector<ComponentTypeDef> decodeTypes(const TypedTable& table, TypeStore& st
 	return definitions;
 }
 
+StorageType readStorageType(LittleReader& stream)
+{
+	StorageType storage;
+	uint8_t packed = 0;
+	stream >> packed;
+	if (packed > 1)
+		refuse("invalid storage flag in a typed chunk");
+	storage.isPacked = packed == 1;
+	storage.val = readCanonValueType(stream);
+	return storage;
+}
+
+FieldType readFieldType(LittleReader& stream)
+{
+	FieldType field;
+	field.storageType = readStorageType(stream);
+	uint8_t mutability = 0;
+	stream >> mutability;
+	if (mutability > 1)
+		refuse("invalid field mutability in a typed chunk");
+	field.isMutable = mutability == 1;
+	return field;
+}
+
+Subtype readSubtype(const TypedTable& table, LittleReader& stream)
+{
+	Subtype subtype{};
+	uint8_t isFinal = 0, isShared = 0, hasDescriptor = 0, hasDescribes = 0, tag = 0;
+	stream >> isFinal >> isShared;
+	if (isFinal > 1 || isShared > 1)
+		refuse("invalid subtype flags in a typed chunk");
+	subtype.isFinal = isFinal == 1;
+	subtype.isShared = isShared == 1;
+
+	uint32_t count = 0, index = 0;
+	stream >> count;
+	checkCount(count, table);
+	subtype.supertypeIndices.reserve(count);
+	for (uint32_t i = 0; i < count; ++i) {
+		stream >> index;
+		subtype.supertypeIndices.push_back(index);
+	}
+	stream >> hasDescriptor >> index;
+	if (hasDescriptor > 1)
+		refuse("invalid descriptor flag in a typed chunk");
+	if (hasDescriptor == 1)
+		subtype.descriptorIndex = index;
+	stream >> hasDescribes >> index;
+	if (hasDescribes > 1)
+		refuse("invalid describes flag in a typed chunk");
+	if (hasDescribes == 1)
+		subtype.describesIndex = index;
+
+	stream >> tag;
+	switch (tag) {
+	case 0: {
+		FuncType func;
+		stream >> count;
+		checkCount(count, table);
+		func.params.reserve(count);
+		for (uint32_t i = 0; i < count; ++i)
+			func.params.push_back(readStorageType(stream));
+		stream >> count;
+		checkCount(count, table);
+		func.results.reserve(count);
+		for (uint32_t i = 0; i < count; ++i)
+			func.results.push_back(readStorageType(stream));
+		subtype.composite = std::move(func);
+		break;
+	}
+	case 1: {
+		StructType structure;
+		stream >> count;
+		checkCount(count, table);
+		structure.fields.reserve(count);
+		for (uint32_t i = 0; i < count; ++i)
+			structure.fields.push_back(readFieldType(stream));
+		subtype.composite = std::move(structure);
+		break;
+	}
+	case 2: {
+		ArrayType array;
+		array.elementType = readFieldType(stream);
+		subtype.composite = array;
+		break;
+	}
+	case 3: {
+		ContType cont;
+		stream >> cont.functionTypeIndex;
+		subtype.composite = cont;
+		break;
+	}
+	default:
+		refuse("invalid composite type tag in a typed chunk");
+	}
+	return subtype;
+}
+
+std::vector<CoreTypeDef> decodeCoreTypes(const TypedTable& table)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<CoreTypeDef> definitions;
+	definitions.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		CoreTypeDef definition;
+		uint8_t kind = 0, isRecGroup = 0;
+		stream >> kind >> isRecGroup;
+		if (kind > static_cast<uint8_t>(CoreTypeDef::Kind::ModuleType) || isRecGroup > 1)
+			refuse("invalid core type kind in a typed chunk");
+		definition.kind = static_cast<CoreTypeDef::Kind>(kind);
+		if (definition.kind != CoreTypeDef::Kind::RecType)
+			refuse("a core module type needs its declaration grammar");
+		definition.recType.isRecGroup = isRecGroup == 1;
+		uint32_t count = 0;
+		stream >> count;
+		if (count == 0 || count > table.rows.size())
+			refuse("a core type definition has no member in a typed chunk");
+		definition.recType.subtypes.reserve(count);
+		for (uint32_t m = 0; m < count; ++m)
+			definition.recType.subtypes.push_back(readSubtype(table, stream));
+		definitions.push_back(std::move(definition));
+	}
+	expectRowsEnd(device, table);
+	return definitions;
+}
+
 // Appends one typed chunk to a component, mirroring the parser's
 // `definitions` bookkeeping for that section kind.
 void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
@@ -1100,6 +1301,15 @@ void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
 		}
 		break;
 	}
+	case ChunkKind::CoreTypes: {
+		std::vector<CoreTypeDef> records = decodeCoreTypes(table);
+		for (CoreTypeDef& record : records) {
+			component.coreTypes.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::CoreType,
+				static_cast<uint32_t>(component.coreTypes.size() - 1) });
+		}
+		break;
+	}
 	case ChunkKind::RawSection:
 		refuse("a raw chunk reached the typed decoder");
 	}
@@ -1151,6 +1361,10 @@ std::vector<std::byte> encodeComponent(const Component& component,
 		// interned; a component or instance type keeps its declaration AST.
 		if (kind == ChunkKind::TypeDefs && !canEncodeTypes(component))
 			kind = ChunkKind::RawSection;
+		// Likewise a core type section: only a recursive group still carrying its
+		// parser AST is encodable.
+		if (kind == ChunkKind::CoreTypes && !canEncodeCoreTypes(component))
+			kind = ChunkKind::RawSection;
 		std::vector<std::byte> payload;
 		switch (kind) {
 		case ChunkKind::CoreInstances:
@@ -1179,6 +1393,9 @@ std::vector<std::byte> encodeComponent(const Component& component,
 			break;
 		case ChunkKind::TypeDefs:
 			payload = encodeTypes(component, component.store().types().store());
+			break;
+		case ChunkKind::CoreTypes:
+			payload = encodeCoreTypes(component);
 			break;
 		case ChunkKind::NestedComponents:
 			if (nestedCursor >= component.components.size())
@@ -1565,7 +1782,11 @@ public:
 			}
 			component->sections.push_back(std::move(section));
 		}
-		component->validate();
+		// A nested component is validated by the tree: it may hold an outer
+		// alias that only resolves against its parent, so validating it alone
+		// would reject a component the artifact itself accepts.
+		if (depth == 0)
+			component->validate();
 		return component;
 	}
 };

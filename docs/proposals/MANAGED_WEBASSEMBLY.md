@@ -707,7 +707,7 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | 3 | `CALI` | 6 `alias` | typed `Alias` table |
 | 4 | `CSTA` | 9 `start` | typed `Start` table |
 | — | `CMOD` | 1 `core module` | raw; a core module is a module, and its representation is `MWA-2` for modules |
-| — | `CREC` | 3 `core type` | raw; needs the core half of the same accessor, which is not written yet |
+| 11 | `CREC` | 3 `core type` | typed `CoreTypeDef` table, when every definition is a recursive group carrying its AST |
 | 9 | `CSUB` | 4 `nested component` | a nested container, decoded recursively |
 | 10 | `CTYP` | 7 `type` | typed `ComponentTypeDef` table, when every definition is one the parser interned |
 | 7 | `CCAN` | 8 `canon` | typed `Canon` table |
@@ -753,6 +753,7 @@ than a silent cast.
 | `CCAN` | `u8 kind`, seven `u32` indices (`coreFunc`, `func`, `type`, `coreType`, `table`, `memory`, `context`), the context `ValueType` (`u8 opcode`, `i32 heap`, `u8 exact`, `u8 shared`), `u32 optCount` with a `u8 kind` + `u32 index` per option, `u32 resultCount` with a `ComponentValueType` per result, then two optional `u8` flags (`async`, `shared`, each `u8 present` + `u8 value`) |
 | `CVAL` | `ComponentValueType`, `u32 length`, then `length` bytes of encoded initialiser, kept verbatim |
 | `CTYP` | one row per definition, in section order: `u16 kind`, `u16 flags`, `u8 primitive`, `u32 length`, `u32 nameCount` with an `(offset, length)` pair per name, `u32 childCount` with `u8 slot` (`0` absent, `1` primitive, `2` local index) + `u8 primitive` + `u32 index` per child, `u32 paramCount`, then the resource payload (`u8 opcode`, `i32 heap`, `u8 exact`, `u8 shared`, `u8 hasDestructor`, `u32 destructor`, `u8 abstract`) |
+| `CREC` | one row per definition, in section order: `u8 kind`, `u8 isRecGroup`, `u32 memberCount`, then per member `u8 isFinal`, `u8 isShared`, `u32 supertypeCount` + `u32` per supertype, `u8 hasDescriptor` + `u32`, `u8 hasDescribes` + `u32`, `u8 compositeTag` (`0` func, `1` struct, `2` array, `3` cont) and its payload — func: two `u32` counts with a storage type each (`u8 packed`, `u8 opcode`, `i32 heap`, `u8 exact`, `u8 shared`); struct: `u32 count` with a storage type + `u8 mutable` each; array: one field; cont: one `u32` function type index |
 | `CSUB` | no row schema: the payload **is** a whole container. The writer encodes the nested component recursively with the section payload as its artifact bytes (a nested component was parsed from that payload, so its own section offsets are payload-relative), and the reader builds a container over the payload and decodes it at depth + 1 |
 
 **What the typed form adds to §10.4's refusal order,** between the per-chunk
@@ -923,10 +924,10 @@ note under owner `WASMJIT` with a 48-byte descriptor. That is the tooling half o
 round trip, the determinism, the re-encode without the source artifact and five
 refusals.
 
-What it is **not** yet, stated so the stage boundary is visible: ten of the
+What it is **not** yet, stated so the stage boundary is visible: eleven of the
 thirteen component section kinds are carried (§10.6 — `CCIN`, `CINS`, `CALI`,
-`CSTA`, `CTYP`, `CCAN`, `CIMP`, `CEXP`, `CVAL` typed, `CSUB` recursive), and the
-other three still carry their section body, so for
+`CSTA`, `CREC`, `CTYP`, `CCAN`, `CIMP`, `CEXP`, `CVAL` typed, `CSUB` recursive),
+and the other two still carry their section body, so for
 those the canonical LEB encoding is inside — W1's weakness, moved from the file to
 the section. The remaining order is fixed by the dependency, not by taste:
 `CTYP` is next, and measuring it changed the plan twice. First: a type section
@@ -944,8 +945,10 @@ So `CTYP` needs the accessor in a **syntax mode** — the same records, but with
 the parser's non-interning adders (`addComponentList` already creates without
 interning when a child is a local index, which is how the parser gets the same
 behaviour today). The closed mode stays as it is: a packer that wants identity
-must not silently reinterpret a local index. Then `CMOD`/`CREC` share the core
-half,
+must not silently reinterpret a local index. `CREC` needed no engine work at all: `Subtype` names
+supertypes and a continuation's function type by *local index*, so the core type
+section is syntax too and its AST is already portable. `CMOD` is what remains,
+because a core module is a module and its representation is `MWA-2`'s other half,
 whose parser scratch `releaseParserAst()` clears and which therefore need the
 registry path of `MWA4`, and `CSUB` last.
 The typed tables are also not yet *editable* in the sense `MWA-5` needs: a layout
@@ -966,6 +969,19 @@ the registry rather than at the container:
 | A primitive stays inline, never a record | a field typed `u32` is stored as a primitive; interning it as a record would change the record's intern key and therefore its identity |
 | A resource is carried but rebuilds nominally | two resources with the same representation are different resources (TM-9), so the root's identity cannot survive a graph that contains one — the test says so instead of pretending otherwise |
 | A parser-local index is refused, not guessed | the same `u32` slot holds a local index before validation and a `TypeId` after; the accessor resolves only what it can prove |
+
+**The end-to-end oracle.** `[typegraph]` also packs every accepted corpus case and
+decodes it into a fresh store, which re-validates it: **140 packed, 140 unpacked
+and re-validated**, and it is the test that found what the fixtures could not.
+
+  * An `own`/`borrow` slot holds a component-local index in a parser record and a
+    `TypeId` in a canonical one. Reading it as a `TypeId` in syntax mode produced a
+    record *of the wrong kind* downstream (`std::get: wrong index for variant`),
+    which is the failure mode a "resolve if it looks plausible" rule earns. The
+    mode now decides, because the mode is what the caller knows.
+  * A nested component was validated on its own during decode, so a component with
+    an outer alias failed with *outer alias count exceeds the enclosing scope
+    chain*. Validation belongs to the tree: only the root validates.
 
 Evidence: `[typegraph]` covers four focused cases (field names, dependency order,
 sharing, the parameter/result split), one refusal (a core type is not a component
@@ -1249,8 +1265,8 @@ the branch added, so the two are not confused:
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
 | `./Test/WasmJit '[managed-container]'` | **294 assertions in 9 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
-| `./Test/WasmJit '[typegraph]'` | **775 assertions in 8 cases, all passed** (§11.8: four focused cases, one refusal, the seven-fixture sweep and the corpus sweep) |
-| `./Test/WasmJit` | **24,480 assertions in 920 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `./Test/WasmJit '[typegraph]'` | **779 assertions in 9 cases, all passed** (§11.8: four focused cases, one refusal, the seven-fixture sweep and the corpus sweep) |
+| `./Test/WasmJit` | **24,484 assertions in 921 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
 

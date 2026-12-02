@@ -1009,8 +1009,16 @@ bool TypeStore::describePortable(TypeId id, PortableComponentType& out, Portable
 	}
 	case TypeKind::ComponentOwn:
 	case TypeKind::ComponentBorrow: {
-		// A canonical store keeps the resource's TypeId in this slot; a
-		// parser-time index is not an identity and is refused, not guessed.
+		// The slot holds a component-local index in a parser record and a
+		// `TypeId` in a canonical one. Which one is a property of the mode, so
+		// the accessor does not have to guess.
+		if (mode == PortableMode::Syntax) {
+			PortableChild child;
+			child.kind = PortableChild::Kind::LocalIndex;
+			child.index = componentTypeRefs_[stored.payload];
+			out.children.push_back(child);
+			return true;
+		}
 		uint32_t index = 0;
 		if (!collectPortable(TypeId{componentTypeRefs_[stored.payload]}, index,
 				mode, done, active, graph))

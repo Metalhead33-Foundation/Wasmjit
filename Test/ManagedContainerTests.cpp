@@ -263,6 +263,14 @@ TEST_CASE("managed container: record-only sections are typed, whatever the fixtu
 						&& definition.kind != WASM::ComponentTypeDef::Kind::Component
 						&& definition.kind != WASM::ComponentTypeDef::Kind::Instance;
 
+			// A core type section is typed only when every definition is a recursive
+			// group that still carries its parser AST.
+			bool coreTypesTyped = true;
+			for (const auto& definition : fixture.component().coreTypes)
+				coreTypesTyped = coreTypesTyped
+						&& definition.kind == WASM::CoreTypeDef::Kind::RecType
+						&& !definition.recType.subtypes.empty();
+
 			std::size_t typed = 0;
 			for (const auto& chunk : reader.chunks()) {
 				INFO("section " << int(chunk.type) << " kind " << int(chunk.kind));
@@ -294,6 +302,11 @@ TEST_CASE("managed container: record-only sections are typed, whatever the fixtu
 					break;
 				case WASM::ComponentSectionType::Value:
 					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Values));
+					break;
+				case WASM::ComponentSectionType::CoreType:
+					CHECK(chunk.kind == (unique && coreTypesTyped
+							? WASM::Managed::ChunkKind::CoreTypes
+							: WASM::Managed::ChunkKind::RawSection));
 					break;
 				case WASM::ComponentSectionType::Type:
 					CHECK(chunk.kind == (unique && typesTyped

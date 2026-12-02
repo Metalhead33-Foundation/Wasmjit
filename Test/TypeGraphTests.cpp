@@ -2,6 +2,7 @@
 
 #include "WasmBase/WasmArtifact.hpp"
 #include "WasmBase/WasmComponent.hpp"
+#include "WasmBase/WasmManagedContainer.hpp"
 #include "WasmBase/WasmStore.hpp"
 #include "WasmBase/WasmTypeStore.hpp"
 
@@ -346,4 +347,68 @@ TEST_CASE("type graph: a pre-validation definition graphs as syntax", "[typegrap
 		}
 	}
 	CHECK(checked > 0);
+}
+
+// The end-to-end oracle for every chunk kind at once: pack a component the way
+// the codec does and decode it back into a fresh store, which re-validates it.
+TEST_CASE("type graph: the corpus packs and unpacks", "[typegraph][component-corpus]")
+{
+	const std::filesystem::path root =
+			std::filesystem::path(WASM_TESTSUITE_DIR) / "component-corpus";
+	const std::filesystem::path manifest = root / "manifest.tsv";
+	if (!std::filesystem::exists(manifest))
+		SKIP("the component corpus was not generated");
+
+	std::vector<std::string> accepted;
+	{
+		std::istringstream stream(readTextFile(manifest.string()));
+		std::string line;
+		while (std::getline(stream, line)) {
+			const std::size_t tab = line.find('\t');
+			const std::size_t next = tab == std::string::npos ? line.size()
+					: line.find('\t', tab + 1);
+			if (line.compare(0, 6, "accept") == 0)
+				accepted.push_back(line.substr(tab + 1, next - tab - 1));
+		}
+	}
+	REQUIRE(!accepted.empty());
+
+	std::size_t packed = 0, unpacked = 0;
+	std::vector<std::string> failures;
+	for (const std::string& artifactName : accepted) {
+		const std::vector<std::byte> bytes =
+				readFileBytes((root / artifactName).string());
+		WASM::Store store;
+		Euph::Io::ConstBufferDevice device(bytes);
+		std::shared_ptr<WASM::Artifact> artifact;
+		try {
+			artifact = WASM::Artifact::parse(device, store);
+		} catch (const std::exception&) {
+			continue;
+		}
+		if (!artifact || !artifact->asComponent())
+			continue;
+		std::vector<std::byte> container;
+		try {
+			container = WASM::Managed::encodeComponent(*artifact->asComponent(), bytes);
+		} catch (const std::exception& error) {
+			failures.push_back(artifactName + " pack: " + error.what());
+			continue;
+		}
+		++packed;
+		try {
+			WASM::Store decoded;
+			WASM::Managed::decodeComponent(container, decoded);
+			++unpacked;
+		} catch (const std::exception& error) {
+			failures.push_back(artifactName + " unpack: " + error.what());
+		}
+	}
+
+	for (const std::string& failure : failures)
+		WARN(failure);
+	WARN("corpus: " << packed << " packed, " << unpacked << " unpacked and re-validated");
+	REQUIRE(packed > 0);
+	CHECK(failures.empty());
+	CHECK(unpacked == packed);
 }
