@@ -104,11 +104,15 @@ enum class ChunkKind : uint8_t {
 	//! A typed table of `Alias` records (component section 6).
 	Aliases = 3,
 	//! A typed table of `Start` records (component section 9).
-	Starts = 4
+	Starts = 4,
+	//! A typed table of `ImportDecl` records (component section 10).
+	Imports = 5,
+	//! A typed table of `ComponentExport` records (component section 11).
+	Exports = 6
 };
 
 //! The highest chunk kind this revision's reader accepts.
-inline constexpr uint8_t kMaxChunkKind = static_cast<uint8_t>(ChunkKind::Starts);
+inline constexpr uint8_t kMaxChunkKind = static_cast<uint8_t>(ChunkKind::Exports);
 
 //! The provenance record carried in `.note.wasmjit`.
 /** \brief Version, kind, hashes and chunk count of one container. */

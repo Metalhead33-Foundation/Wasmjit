@@ -266,6 +266,78 @@ std::vector<std::byte> encodeStarts(const std::vector<Start>& records)
 		rowsDevice.getBuffer());
 }
 
+// A component value type: kind, then its index or its primitive code.
+void writeComponentValueType(LittleWriter& stream, const ComponentValueType& type)
+{
+	stream << static_cast<uint8_t>(type.kind);
+	if (type.kind == ComponentValueType::Kind::Primitive)
+		stream << static_cast<uint8_t>(type.primitive);
+	else
+		stream << type.typeIndex;
+}
+
+void writeValueBound(LittleWriter& stream, const ValueBound& bound)
+{
+	stream << static_cast<uint8_t>(bound.kind);
+	if (bound.kind == ValueBound::Kind::Eq)
+		stream << bound.valueIndex;
+	else
+		writeComponentValueType(stream, bound.type);
+}
+
+void writeTypeBound(LittleWriter& stream, const TypeBound& bound)
+{
+	stream << static_cast<uint8_t>(bound.kind) << bound.typeIndex;
+}
+
+void writeExternType(LittleWriter& stream, const ExternType& type)
+{
+	stream << static_cast<uint8_t>(type.kind);
+	switch (type.kind) {
+	case ExternType::Kind::Value:
+		writeValueBound(stream, type.value);
+		break;
+	case ExternType::Kind::Type:
+		writeTypeBound(stream, type.typeBound);
+		break;
+	default:
+		stream << type.typeIndex;
+		break;
+	}
+}
+
+std::vector<std::byte> encodeImports(const std::vector<ImportDecl>& records)
+{
+	PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const ImportDecl& record : records) {
+		writeNameAttributes(rows, pool, record.name);
+		writeExternType(rows, record.type);
+	}
+	return typedPayload(static_cast<uint32_t>(records.size()), pool,
+			rowsDevice.getBuffer());
+}
+
+std::vector<std::byte> encodeExports(const std::vector<ComponentExport>& records)
+{
+	PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const ComponentExport& record : records) {
+		writeNameAttributes(rows, pool, record.name);
+		writeSortIdx(rows, record.sortIndex);
+		if (record.type) {
+			rows << uint8_t(1);
+			writeExternType(rows, *record.type);
+		} else {
+			rows << uint8_t(0);
+		}
+	}
+	return typedPayload(static_cast<uint32_t>(records.size()), pool,
+			rowsDevice.getBuffer());
+}
+
 // Which sections have a typed form, and only when the component holds exactly
 // one section of that kind (the typed chunk carries no per-section count).
 ChunkKind typedKindFor(ComponentSectionType type, bool unique)
@@ -277,6 +349,8 @@ ChunkKind typedKindFor(ComponentSectionType type, bool unique)
 	case ComponentSectionType::Instance: return ChunkKind::Instances;
 	case ComponentSectionType::Alias: return ChunkKind::Aliases;
 	case ComponentSectionType::Start: return ChunkKind::Starts;
+	case ComponentSectionType::Import: return ChunkKind::Imports;
+	case ComponentSectionType::Export: return ChunkKind::Exports;
 	default: return ChunkKind::RawSection;
 	}
 }
@@ -520,6 +594,111 @@ std::vector<Start> decodeStarts(const TypedTable& table)
 	return records;
 }
 
+ComponentValueType readComponentValueType(LittleReader& stream)
+{
+	ComponentValueType type;
+	uint8_t kind = 0;
+	stream >> kind;
+	if (kind > static_cast<uint8_t>(ComponentValueType::Kind::TypeId))
+		refuse("invalid component value-type kind in a typed chunk");
+	type.kind = static_cast<ComponentValueType::Kind>(kind);
+	if (type.kind == ComponentValueType::Kind::Primitive) {
+		uint8_t primitive = 0;
+		stream >> primitive;
+		type.primitive = static_cast<PrimitiveValueType>(primitive);
+	} else {
+		stream >> type.typeIndex;
+	}
+	return type;
+}
+
+ValueBound readValueBound(LittleReader& stream)
+{
+	ValueBound bound;
+	uint8_t kind = 0;
+	stream >> kind;
+	if (kind > static_cast<uint8_t>(ValueBound::Kind::Type))
+		refuse("invalid value-bound kind in a typed chunk");
+	bound.kind = static_cast<ValueBound::Kind>(kind);
+	if (bound.kind == ValueBound::Kind::Eq)
+		stream >> bound.valueIndex;
+	else
+		bound.type = readComponentValueType(stream);
+	return bound;
+}
+
+TypeBound readTypeBound(LittleReader& stream)
+{
+	TypeBound bound;
+	uint8_t kind = 0;
+	stream >> kind;
+	if (kind > static_cast<uint8_t>(TypeBound::Kind::SubResource))
+		refuse("invalid type-bound kind in a typed chunk");
+	bound.kind = static_cast<TypeBound::Kind>(kind);
+	stream >> bound.typeIndex;
+	return bound;
+}
+
+ExternType readExternType(LittleReader& stream)
+{
+	ExternType type;
+	uint8_t kind = 0;
+	stream >> kind;
+	if (kind > static_cast<uint8_t>(ExternType::Kind::Instance))
+		refuse("invalid extern-type kind in a typed chunk");
+	type.kind = static_cast<ExternType::Kind>(kind);
+	switch (type.kind) {
+	case ExternType::Kind::Value:
+		type.value = readValueBound(stream);
+		break;
+	case ExternType::Kind::Type:
+		type.typeBound = readTypeBound(stream);
+		break;
+	default:
+		stream >> type.typeIndex;
+		break;
+	}
+	return type;
+}
+
+std::vector<ImportDecl> decodeImports(const TypedTable& table)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<ImportDecl> records;
+	records.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		ImportDecl record;
+		record.name = readNameAttributes(table, stream);
+		record.type = readExternType(stream);
+		records.push_back(std::move(record));
+	}
+	expectRowsEnd(device, table);
+	return records;
+}
+
+std::vector<ComponentExport> decodeExports(const TypedTable& table)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<ComponentExport> records;
+	records.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		ComponentExport record;
+		record.name = readNameAttributes(table, stream);
+		record.sortIndex = readSortIdx(stream);
+		uint8_t hasType = 0;
+		stream >> hasType;
+		if (hasType > 1)
+			refuse("invalid export type tag in a typed chunk");
+		if (hasType == 1)
+			record.type = readExternType(stream);
+		records.push_back(std::move(record));
+	}
+	expectRowsEnd(device, table);
+	return records;
+}
+
 // Appends one typed chunk to a component, mirroring the parser's
 // `definitions` bookkeeping for that section kind.
 void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
@@ -560,6 +739,24 @@ void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
 			component.starts.push_back(std::move(record));
 			component.definitions.push_back({ ComponentDefinitionKind::Start,
 				static_cast<uint32_t>(component.starts.size() - 1) });
+		}
+		break;
+	}
+	case ChunkKind::Imports: {
+		std::vector<ImportDecl> records = decodeImports(table);
+		for (ImportDecl& record : records) {
+			component.imports.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::Import,
+				static_cast<uint32_t>(component.imports.size() - 1) });
+		}
+		break;
+	}
+	case ChunkKind::Exports: {
+		std::vector<ComponentExport> records = decodeExports(table);
+		for (ComponentExport& record : records) {
+			component.exports.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::Export,
+				static_cast<uint32_t>(component.exports.size() - 1) });
 		}
 		break;
 	}
@@ -622,6 +819,12 @@ std::vector<std::byte> encodeComponent(const Component& component,
 			break;
 		case ChunkKind::Starts:
 			payload = encodeStarts(component.starts);
+			break;
+		case ChunkKind::Imports:
+			payload = encodeImports(component.imports);
+			break;
+		case ChunkKind::Exports:
+			payload = encodeExports(component.exports);
 			break;
 		case ChunkKind::RawSection:
 			payload = std::move(payloads[i]);

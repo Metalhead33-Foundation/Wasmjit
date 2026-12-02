@@ -711,8 +711,8 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | — | `CSUB` | 4 `nested component` | raw; the recursive case, typed last |
 | — | `CTYP` | 7 `type` | raw; component type declarations carry the whole value-type grammar |
 | — | `CCAN` | 8 `canon` | raw; `Canon` carries `ValueType`/`ComponentValueType`, so it follows `CTYP` |
-| — | `CIMP` | 10 `import` | raw; `ExternType` is the same grammar as `CTYP` |
-| — | `CEXP` | 11 `export` | raw; same |
+| 5 | `CIMP` | 10 `import` | typed `ImportDecl` table |
+| 6 | `CEXP` | 11 `export` | typed `ComponentExport` table |
 | — | `CVAL` | 12 `value` | raw; same |
 
 **The typed envelope.** Every typed payload is the same four parts:
@@ -735,10 +735,21 @@ per attribute.
 
 | Chunk | Row |
 |---|---|
+`ExternType` is `u8 kind` (0 core-module, 1 func, 2 value, 3 type, 4 component, 5
+instance), then a `u32 typeIndex` — except value, which carries a `ValueBound`, and
+type, which carries a `TypeBound`. `ValueBound` is `u8 kind` (0 eq, 1 type), a
+`u32 valueIndex` when eq, else a `ComponentValueType`: `u8 kind` (0 type-index, 1
+primitive, 2 canonical id) and then a `u32 index` or a `u8` primitive code.
+`TypeBound` is `u8 kind` (0 eq, 1 sub-resource) and a `u32 typeIndex`. The enum
+bytes are range-checked on read, so an out-of-range tag is a named refusal rather
+than a silent cast.
+
 | `CCIN` | `u8 kind`; if instantiate: `u32 moduleIndex`, `u32 argCount`, then `string name`, `u32 instanceIndex` per argument; if inline exports: `u32 count`, then `string name`, `CoreSortIdx` |
 | `CINS` | `u8 kind`; if instantiate: `u32 componentIndex`, `u32 argCount`, then `string name`, `SortIdx`; if inline exports: `u32 count`, then `NameAttributes`, `SortIdx` |
 | `CALI` | `SortIdx`, `u8 kind`; export/core-export: `u32 instanceIndex`, `string name`; outer: `u32 outerCount`, `u32 index` |
 | `CSTA` | `u32 funcIndex`, `u32 argCount`, `u32 arg` per argument, `u32 resultCount` |
+| `CIMP` | `NameAttributes`, `ExternType` |
+| `CEXP` | `NameAttributes`, `SortIdx`, `u8 hasType`, then `ExternType` when it is 1 |
 
 **What the typed form adds to §10.4's refusal order,** between the per-chunk
 checksum and the decode:
@@ -752,7 +763,14 @@ checksum and the decode:
    count is the schema, and trailing bytes mean the count lied.
 5. A kind byte, a sort byte or a section id outside its enum is refused by name.
 
-**What the typed form is not.** It is not the whole representation: nine of the
+**One section per kind, on the encode side.** A typed chunk carries no per-section
+count, so the writer types a section only when the component holds exactly one of
+its kind; a second section of the same kind stays `CRAW`. That is a property of
+the *writer*, not of the format — a chunk could carry its own record count per
+section — and it is what a decoder may rely on today without the format
+changing later.
+
+**What the typed form is not.** It is not the whole representation: seven of the
 thirteen component section kinds are still `CRAW`, and a container mixes the two
 freely. It is also not yet *editable* in the sense `MWA-5` needs — a layout record
 edits a `DEFN`/`SEGM` row of a **module**, which stays stage 1 until modules get
@@ -894,12 +912,16 @@ note under owner `WASMJIT` with a 48-byte descriptor. That is the tooling half o
 round trip, the determinism, the re-encode without the source artifact and five
 refusals.
 
-What it is **not** yet, stated so the stage boundary is visible: four of the
-thirteen component section kinds are typed (§10.6), and the other nine still carry
-their section body, so for those the canonical LEB encoding is inside — W1's
-weakness, moved from the file to the section. The remaining order is fixed by the
-dependency, not by taste: `CTYP` needs the value-type grammar, so `CIMP`/`CEXP`
-follow it, `CCAN` follows it, and `CMOD`/`CREC` wait for the module-side tables.
+What it is **not** yet, stated so the stage boundary is visible: six of the
+thirteen component section kinds are typed (§10.6 — `CCIN`, `CINS`, `CALI`,
+`CSTA`, `CIMP`, `CEXP`), and the other seven still carry their section body, so for
+those the canonical LEB encoding is inside — W1's weakness, moved from the file to
+the section. The remaining order is fixed by the dependency, not by taste:
+`CCAN` is next (every operand is a `u32` or a `ComponentValueType`, which is a
+triple, not the declaration grammar — the reason `CIMP`/`CEXP` went first), then
+`CVAL`, then `CTYP` and the declaration grammar it needs, then `CMOD`/`CREC`,
+whose parser scratch `releaseParserAst()` clears and which therefore need the
+registry path of `MWA4`, and `CSUB` last.
 The typed tables are also not yet *editable* in the sense `MWA-5` needs: a layout
 record edits a module's `DEFN`/`SEGM` row, which stays stage 1. §15's evidence log
 records the slice as such rather than as a shipped format.
@@ -1142,8 +1164,8 @@ the branch added, so the two are not confused:
 | Command | Result |
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
-| `./Test/WasmJit '[managed-container]'` | **195 assertions in 7 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
-| `./Test/WasmJit` | **23,606 assertions in 910 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `./Test/WasmJit '[managed-container]'` | **267 assertions in 7 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
+| `./Test/WasmJit` | **23,678 assertions in 910 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
 

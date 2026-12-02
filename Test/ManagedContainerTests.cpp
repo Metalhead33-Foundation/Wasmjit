@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <algorithm>
 #include <memory>
 #include <span>
 #include <string>
@@ -105,6 +106,17 @@ TEST_CASE("managed container: a packed component decodes to the same model",
 			CHECK(decoded->components.size() == original.components.size());
 			CHECK(decoded->imports.size() == original.imports.size());
 			CHECK(decoded->exports.size() == original.exports.size());
+			CHECK(decoded->coreInstances.size() == original.coreInstances.size());
+			CHECK(decoded->instances.size() == original.instances.size());
+			CHECK(decoded->aliases.size() == original.aliases.size());
+			CHECK(decoded->starts.size() == original.starts.size());
+			// The string pool is the only place a name can be lost: compare every one.
+			const std::size_t imports = std::min(original.imports.size(), decoded->imports.size());
+			for (std::size_t i = 0; i < imports; ++i)
+				CHECK(decoded->imports[i].name.name == original.imports[i].name.name);
+			const std::size_t exports = std::min(original.exports.size(), decoded->exports.size());
+			for (std::size_t i = 0; i < exports; ++i)
+				CHECK(decoded->exports[i].name.name == original.exports[i].name.name);
 			CHECK(decoded->definitions.size() == original.definitions.size());
 			CHECK(decoded->componentName() == original.componentName());
 			// validate() already ran inside the decoder; a second call is a no-op.
@@ -226,27 +238,60 @@ TEST_CASE("managed container: a decoded component encodes again without the sour
 	}
 }
 
-TEST_CASE("managed container: instance, alias and core-instance sections are typed",
+TEST_CASE("managed container: record-only sections are typed, whatever the fixture",
 		"[managed-container]")
 {
-	Fixture fixture("component_export_surface");
-	const auto container = WASM::Managed::encodeComponent(fixture.component(), fixture.bytes());
-	const WASM::Managed::ContainerReader reader(container);
+	for (const char* name : { "component_export_surface", "component_coreinline",
+				"component_wasi_clock", "component_runtime_string_encodings" }) {
+		SECTION(name) {
+			Fixture fixture(name);
+			const auto container = WASM::Managed::encodeComponent(fixture.component(), fixture.bytes());
+			const WASM::Managed::ContainerReader reader(container);
 
-	bool coreInstances = false, instances = false, aliases = false;
-	for (const auto& chunk : reader.chunks()) {
-		coreInstances = coreInstances || chunk.kind == WASM::Managed::ChunkKind::CoreInstances;
-		instances = instances || chunk.kind == WASM::Managed::ChunkKind::Instances;
-		aliases = aliases || chunk.kind == WASM::Managed::ChunkKind::Aliases;
-	}
-	CHECK(coreInstances);
-	CHECK(instances);
-	CHECK(aliases);
+			// The encoder types a section only when the component holds one of its kind;
+			// a second section of the same kind stays raw, so the rule is the assertion.
+			std::vector<std::size_t> counts(13, 0);
+			for (const auto& chunk : reader.chunks())
+				++counts[static_cast<std::size_t>(chunk.type)];
 
-	// The typed payload is not the section body: it is a table a decoder walks.
-	for (const auto& chunk : reader.chunks()) {
-		if (chunk.kind == WASM::Managed::ChunkKind::RawSection)
-			continue;
-		CHECK(reader.payload(chunk).size() != fixture.component().sections[chunk.index].size);
+			std::size_t typed = 0;
+			for (const auto& chunk : reader.chunks()) {
+				INFO("section " << int(chunk.type) << " kind " << int(chunk.kind));
+				const bool unique = counts[static_cast<std::size_t>(chunk.type)] == 1;
+				const auto expected = [unique](WASM::Managed::ChunkKind kind) {
+					return unique ? kind : WASM::Managed::ChunkKind::RawSection;
+				};
+				switch (chunk.type) {
+				case WASM::ComponentSectionType::CoreInstance:
+					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::CoreInstances));
+					break;
+				case WASM::ComponentSectionType::Instance:
+					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Instances));
+					break;
+				case WASM::ComponentSectionType::Alias:
+					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Aliases));
+					break;
+				case WASM::ComponentSectionType::Start:
+					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Starts));
+					break;
+				case WASM::ComponentSectionType::Import:
+					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Imports));
+					break;
+				case WASM::ComponentSectionType::Export:
+					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Exports));
+					break;
+				default:
+					CHECK(chunk.kind == WASM::Managed::ChunkKind::RawSection);
+					break;
+				}
+				if (chunk.kind == WASM::Managed::ChunkKind::RawSection)
+					continue;
+				++typed;
+				// A typed payload is a table, not the section body.
+				CHECK(reader.payload(chunk).size()
+						!= fixture.component().sections[chunk.index].size);
+			}
+			CHECK(typed > 0);
+		}
 	}
 }
