@@ -708,7 +708,7 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | 4 | `CSTA` | 9 `start` | typed `Start` table |
 | — | `CMOD` | 1 `core module` | raw; a core module is a module, and its representation is `MWA-2` for modules |
 | — | `CREC` | 3 `core type` | raw; rec types are the module-side type problem |
-| — | `CSUB` | 4 `nested component` | raw; the recursive case, typed last |
+| 9 | `CSUB` | 4 `nested component` | a nested container, decoded recursively |
 | — | `CTYP` | 7 `type` | raw; component type declarations carry the whole value-type grammar |
 | 7 | `CCAN` | 8 `canon` | typed `Canon` table |
 | 5 | `CIMP` | 10 `import` | typed `ImportDecl` table |
@@ -752,6 +752,7 @@ than a silent cast.
 | `CEXP` | `NameAttributes`, `SortIdx`, `u8 hasType`, then `ExternType` when it is 1 |
 | `CCAN` | `u8 kind`, seven `u32` indices (`coreFunc`, `func`, `type`, `coreType`, `table`, `memory`, `context`), the context `ValueType` (`u8 opcode`, `i32 heap`, `u8 exact`, `u8 shared`), `u32 optCount` with a `u8 kind` + `u32 index` per option, `u32 resultCount` with a `ComponentValueType` per result, then two optional `u8` flags (`async`, `shared`, each `u8 present` + `u8 value`) |
 | `CVAL` | `ComponentValueType`, `u32 length`, then `length` bytes of encoded initialiser, kept verbatim |
+| `CSUB` | no row schema: the payload **is** a whole container. The writer encodes the nested component recursively with the section payload as its artifact bytes (a nested component was parsed from that payload, so its own section offsets are payload-relative), and the reader builds a container over the payload and decodes it at depth + 1 |
 
 **What the typed form adds to §10.4's refusal order,** between the per-chunk
 checksum and the decode:
@@ -921,9 +922,10 @@ note under owner `WASMJIT` with a 48-byte descriptor. That is the tooling half o
 round trip, the determinism, the re-encode without the source artifact and five
 refusals.
 
-What it is **not** yet, stated so the stage boundary is visible: eight of the
-thirteen component section kinds are typed (§10.6 — `CCIN`, `CINS`, `CALI`,
-`CSTA`, `CCAN`, `CIMP`, `CEXP`, `CVAL`), and the other five still carry their section body, so for
+What it is **not** yet, stated so the stage boundary is visible: nine of the
+thirteen component section kinds are carried (§10.6 — `CCIN`, `CINS`, `CALI`,
+`CSTA`, `CCAN`, `CIMP`, `CEXP`, `CVAL` typed, `CSUB` recursive), and the other
+four still carry their section body, so for
 those the canonical LEB encoding is inside — W1's weakness, moved from the file to
 the section. The remaining order is fixed by the dependency, not by taste:
 `CTYP` is next — it needs the declaration grammar, which is the only remaining
@@ -1172,8 +1174,8 @@ the branch added, so the two are not confused:
 | Command | Result |
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
-| `./Test/WasmJit '[managed-container]'` | **274 assertions in 7 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
-| `./Test/WasmJit` | **23,685 assertions in 910 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `./Test/WasmJit '[managed-container]'` | **277 assertions in 8 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
+| `./Test/WasmJit` | **23,688 assertions in 911 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
 

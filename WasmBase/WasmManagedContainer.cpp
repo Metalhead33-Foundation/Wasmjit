@@ -1,6 +1,7 @@
 #include "WasmManagedContainer.hpp"
 
 #include "WasmComponent.hpp"
+#include "WasmSafety.hpp"
 #include "WasmStore.hpp"
 
 #include <Elvavena/Io/ElvDataStream.hpp>
@@ -394,6 +395,10 @@ std::vector<std::byte> encodeValues(const std::vector<ValueDecl>& records)
 // one section of that kind (the typed chunk carries no per-section count).
 ChunkKind typedKindFor(ComponentSectionType type, bool unique)
 {
+	// One nested component per section, in file order, so this kind needs no
+	// uniqueness rule: the writer keeps a cursor (`NestedComponents`).
+	if (type == ComponentSectionType::NestedComponent)
+		return ChunkKind::NestedComponents;
 	if (!unique)
 		return ChunkKind::RawSection;
 	switch (type) {
@@ -927,6 +932,8 @@ void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
 		}
 		break;
 	}
+	case ChunkKind::NestedComponents:
+		refuse("a nested component chunk is decoded by the container codec");
 	case ChunkKind::RawSection:
 		refuse("a raw chunk reached the typed decoder");
 	}
@@ -960,6 +967,7 @@ std::vector<std::byte> encodeComponent(const Component& component,
 
 	// 1b. A kind with a typed form is only encoded when the component holds
 	//     exactly one section of it; two sections of one kind stay raw.
+	std::size_t nestedCursor = 0;
 	std::vector<std::size_t> sectionCounts(
 			static_cast<std::size_t>(ComponentSectionType::Value) + 1, 0);
 	for (const ComponentSection& section : component.sections)
@@ -998,6 +1006,14 @@ std::vector<std::byte> encodeComponent(const Component& component,
 			break;
 		case ChunkKind::Values:
 			payload = encodeValues(component.values);
+			break;
+		case ChunkKind::NestedComponents:
+			if (nestedCursor >= component.components.size())
+				refuse("a nested component section has no parsed component");
+			// A nested component was parsed from this section's payload, so its
+			// section offsets are relative to that payload, not to the file.
+			payload = encodeComponent(*component.components[nestedCursor++],
+				std::span<const std::byte>(payloads[i].data(), payloads[i].size()));
 			break;
 		case ChunkKind::RawSection:
 			payload = std::move(payloads[i]);
@@ -1344,8 +1360,10 @@ public:
 	 * \return The decoded component, validated.
 	 */
 	static std::unique_ptr<Component> decode(
-			const Managed::ContainerReader& reader, Store& store)
+			const Managed::ContainerReader& reader, Store& store, unsigned depth)
 	{
+		if (depth > kMaxComponentNesting)
+			Managed::refuse("nested container depth exceeds the limit");
 		auto component = std::make_unique<Component>();
 		component->store_ = &store;
 		component->version = kComponentVersion;
@@ -1364,6 +1382,11 @@ public:
 				// source artifact; the parser consumes the copy it is handed.
 				section.data = body;
 				component->parseSectionPayload(section, std::move(body), 0);
+			} else if (chunk.kind == Managed::ChunkKind::NestedComponents) {
+				const Managed::ContainerReader nested(payload);
+				component->components.push_back(decode(nested, store, depth + 1));
+				component->definitions.push_back({ ComponentDefinitionKind::Component,
+					static_cast<uint32_t>(component->components.size() - 1) });
 			} else {
 				Managed::applyTypedChunk(chunk.kind, payload, *component);
 			}
@@ -1377,10 +1400,10 @@ public:
 namespace Managed {
 
 std::unique_ptr<Component> decodeComponent(
-std::span<const std::byte> containerBytes, Store& store)
+		std::span<const std::byte> containerBytes, Store& store)
 {
-const ContainerReader reader(containerBytes);
-return ManagedContainerCodec::decode(reader, store);
+	const ContainerReader reader(containerBytes);
+	return ManagedContainerCodec::decode(reader, store, 0);
 }
 
 } // namespace Managed

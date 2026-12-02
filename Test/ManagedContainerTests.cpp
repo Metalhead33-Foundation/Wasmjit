@@ -193,7 +193,7 @@ Catch::Matchers::ContainsSubstring("fails its checksum"));
 
 	SECTION("an unknown chunk kind is refused") {
 		auto doctored = container;
-		doctored[chunkAt] = std::byte{9};
+		doctored[chunkAt] = std::byte{200}; // above every known kind
 		CHECK_THROWS_WITH(WASM::Managed::ContainerReader(doctored),
 Catch::Matchers::ContainsSubstring("unknown chunk kind"));
 	}
@@ -301,4 +301,26 @@ TEST_CASE("managed container: record-only sections are typed, whatever the fixtu
 			CHECK(typed > 0);
 		}
 	}
+}
+
+TEST_CASE("managed container: a nested component is its own container",
+		"[managed-container]")
+{
+	Fixture fixture("component_nested");
+	const auto container = WASM::Managed::encodeComponent(fixture.component(), fixture.bytes());
+	const WASM::Managed::ContainerReader reader(container);
+
+	std::size_t nested = 0;
+	for (const auto& chunk : reader.chunks()) {
+		if (chunk.kind != WASM::Managed::ChunkKind::NestedComponents)
+			continue;
+		++nested;
+		const auto payload = reader.payload(chunk);
+		// The chunk is a whole container, not a component body.
+		CHECK(WASM::Managed::looksLikeContainer(payload));
+		const WASM::Managed::ContainerReader inner(payload);
+		CHECK(inner.note().kind == WASM::ArtifactKind::Component);
+		CHECK_FALSE(inner.chunks().empty());
+	}
+	CHECK(nested > 0);
 }
