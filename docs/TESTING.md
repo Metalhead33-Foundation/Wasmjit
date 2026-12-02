@@ -1457,6 +1457,11 @@ The component feature/API tests are:
   ignored, never a rejection.
 - `[component-subtyping]` — the upstream corpus's subtyping verdicts (the same
   516-case run as `[component-corpus]`).
+- `[managed-container]` — the experiment branch's ELF-dialect container
+  (`docs/proposals/MANAGED_WEBASSEMBLY.md` §11.7): a parsed component encodes,
+  decodes and re-validates, the encode is byte-deterministic, a decoded
+  component encodes again without its source artifact, and a doctored chunk,
+  note or section table is refused with a named diagnostic.
 - `[wasi-stub]` — the fake WASI (`Test/WasiStub.hpp`): a preview1 module runs
   hermetically, a resource-free component import is satisfied end to end, and the
   resource-bearing import is pinned as `GAP-24`.

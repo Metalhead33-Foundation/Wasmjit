@@ -145,6 +145,7 @@ SOURCES += main.cpp \
     SpecSuite.cpp \
     ProposalDocsTests.cpp \
     ComponentCorpusTests.cpp \
+    ManagedContainerTests.cpp \
     LayeringTests.cpp \
     HeaderDocTests.cpp \
     SurfaceTests.cpp \

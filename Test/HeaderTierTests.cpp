@@ -66,7 +66,7 @@ const std::set<std::string>& internalHeaders()
 {
 	static const std::set<std::string> headers = {
 		"WasmSection.hpp", "WasmTypeStore.hpp", "WasmCanonicalType.hpp",
-		"WasmTypeRegistry.hpp", "WasmGcHeap.hpp",
+		"WasmTypeRegistry.hpp", "WasmGcHeap.hpp", "WasmManagedContainer.hpp",
 		"WasmValidator.hpp", "WasmValidation.hpp", "WasmDeterminism.hpp",
 		"WasmComponent.hpp", "WasmComponentAbi.hpp", "WasmComponentAsync.hpp",
 		"WasmComponentModel.hpp",

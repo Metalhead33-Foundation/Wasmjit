@@ -43,6 +43,7 @@ and the `[docs]` check fails ([`DOCUMENTATION.md`](../DOCUMENTATION.md) §9).
 | \subpage prop_parser_proposals | Compilation hints and relaxed dead-code validation |
 | \subpage prop_profiles | Language profiles |
 | \subpage prop_reference_types | Reference types |
+| \subpage prop_relocatable_wasm | Can relocatable WebAssembly replace the packer? (an experiment) |
 | \subpage prop_shared_everything_threads | Shared-everything threads |
 | \subpage prop_sharing_linear_memory | One memory, many modules: sharing a linear memory |
 | \subpage prop_simd | Fixed-width and relaxed SIMD |

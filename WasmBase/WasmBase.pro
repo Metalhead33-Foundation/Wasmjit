@@ -57,6 +57,7 @@ SOURCES += \
         WasmException.cpp \
         WasmExn.cpp \
         WasmGcHeap.cpp \
+        WasmManagedContainer.cpp \
         WasmHostType.cpp \
         WasmLegacyEh.cpp \
         WasmMemory.cpp \
@@ -111,6 +112,7 @@ HEADERS += \
     WasmExn.hpp \
     WasmGcHeader.hpp \
     WasmGcHeap.hpp \
+    WasmManagedContainer.hpp \
     WasmHostObject.hpp \
     WasmHostType.hpp \
     WasmCanonicalType.hpp \
@@ -170,6 +172,7 @@ WASMJIT_INTERNAL_HEADERS = \
     $$PWD/WasmCanonicalType.hpp \
     $$PWD/WasmTypeRegistry.hpp \
     $$PWD/WasmGcHeap.hpp \
+    $$PWD/WasmManagedContainer.hpp \
     $$PWD/WasmValidator.hpp \
     $$PWD/WasmTailTrampoline.hpp \
     $$PWD/WasmValidation.hpp \

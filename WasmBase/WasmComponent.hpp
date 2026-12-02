@@ -26,6 +26,9 @@ WASMJIT_VISIBLE_BEGIN
 
 namespace WASM {
 
+//! Forward declaration for the managed container's decoder (experiment branch).
+class ManagedContainerCodec;
+
 //! Parser + structural validator for a Component Model artifact. Every section
 //! kind and binary production is represented in the AST; `validate()` checks
 //! index spaces, sortidx resolution, type/name/declarator rules and local
@@ -202,6 +205,10 @@ protected:
 	void parseBody(Elv::Io::Device& file, std::optional<uint64_t> end) override;
 
 private:
+	//! The managed container's decoder rebuilds this component from section
+	//! records, so it may drive `parseSectionPayload` and set the owning store
+	//! (docs/proposals/MANAGED_WEBASSEMBLY.md §4.3; experiment branch only).
+	friend class ManagedContainerCodec;
 	//! The parser policy this component was read with; the embedded core modules
 	//! and nested components inherit it (docs/proposals/LEGACY_EXCEPTIONS.md
 	//! `LE-6`).

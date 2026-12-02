@@ -124,8 +124,8 @@ gaps → where we deliberately deviate → plan → test survey → references.
 
 ## 4. What the folder holds today
 
-**Snapshot (2026-12-02, working tree on `2254972`):** `docs/proposals/` holds **forty-three**
-notes — 44 `.md` files, one of which is `index.md`, which is navigation rather
+**Snapshot (2026-12-02, working tree on `experiment/managed-webassembly-elf`):** `docs/proposals/` holds **forty-four**
+notes — 45 `.md` files, one of which is `index.md`, which is navigation rather
 than a note (it is what nests them in the generated site, and it is the one file
 exempt from the shape check below). Every note carries the §2.1 front matter and
 the nine slots of §2.2 in order (or the grouped variant of §3) with the references
@@ -165,6 +165,7 @@ throughout; the prefixes actually in the tree are:
 | `NUMERIC_PROPOSALS.md` | `NUM<n>` | `NUMD<n>` | `NUM-<n>` |
 | `PARSER_PROPOSALS.md` | `PP<n>` | `PPD<n>` | `PP-<n>` |
 | `PROFILES.md` | `PR<n>` | `PRD<n>` | `PR-<n>` |
+| `RELOCATABLE_WASM.md` | `RWO<n>` | `RWOD<n>` | `RWO-<n>` |
 | `REFERENCE_TYPES.md` | `RT<n>` | `RTD<n>` | `RT-<n>` |
 | `SIMD.md` | `S<n>` | `SD<n>` | `SIMD-<n>` |
 | `SHARED_EVERYTHING_THREADS.md` | `SET<n>` | `SETD<n>` | `SET-<n>` |
@@ -226,7 +227,7 @@ Guardrails (things that must stay true):
 | Milestone | Work | Closes | Done when |
 |---|---|---|---|
 | **PM-0 — Re-cut this document** | ✅ Rewrite `PROPOSALS.md` into the §2 shape: front matter, §1 map, §2–§9, IDs. | PG1, PG2, PG3, PG4 | Done: this file's §1 map matches its own §2–§9, and §4/§8 match the folder. |
-| **PM-1 — Record the aliases** | ✅ List the sanctioned heading and section-count variants in §3/§6/§8. | PG5, PG6, PG7 | Done: §8 classifies every note (all forty-three). |
+| **PM-1 — Record the aliases** | ✅ List the sanctioned heading and section-count variants in §3/§6/§8. | PG5, PG6, PG7 | Done: §8 classifies every note (all forty-four). |
 | **PM-2 — Keep the survey current** | Update §4's prefix table and §8's matrix whenever a note is added or a section appears. | PG5, PG9 | A new note appears in both tables in the same change that adds it. |
 | **PM-3 — Optional structural lint** | ✅ `Test/ProposalDocsTests.cpp` (`[docs]`) checks front matter, §1 map ↔ headings and References; documented in `TESTING.md`. The map-based rule admits every §3 exception without a hard-coded list. | PG8 | Done: `./Test/WasmJit '[docs]'` runs and passes. |
 | **PM-4 — Put References last, and keep it there** | ✅ Move every appendix/log/status section that trailed References to sit before it (eight proposals, `API_ABI_STABILITY.md`, `EMBEDDING_SURFACE.md`, `WRITING_A_BACKEND.md`), renumber the affected sections and their citations, and state the rule in §2.2/§2.3 and `DOCUMENTATION.md` §9. | PG10 | Done 2026-11-13: `[docs][references]` passes, and the rule is enforced rather than remembered. |
@@ -274,6 +275,7 @@ authoritative per-item status is each note's §7 plan.
 | `PARSER_PROPOSALS.md` | 9 | canonical | none | — | conforms exactly |
 | `PROFILES.md` | 9 | canonical | none | — | conforms exactly |
 | `REFERENCE_TYPES.md` | 9 | canonical | none | — | conforms exactly |
+| `RELOCATABLE_WASM.md` | 10 | canonical + appendix | §2 "The mechanism, in the toolchain's own terms"; §3 "What it does not give" | §9 "Appendix: the evidence log"; before §10 References | conforms (one appendix; an experiment report that measures a toolchain convention and changes no code) |
 | `SHARED_EVERYTHING_THREADS.md` | 9 | canonical | none | — | conforms exactly |
 | `SHARING_LINEAR_MEMORY.md` | 16 | canonical + appendix | §2 "What the scenario demands"; §3 "What the scenario does not demand" | §9 "Appendix A: the options, and the pitfall each one buys", §10 "Appendix B: the language-memory-layout study, run", §11 "Appendix C: pseudocode", §12 "Appendix D: if the engine grew a linker", §13 "Appendix E: frontend-only "runtime patching" (a documented option, no code)", §14 "Appendix F: the embedder-imposed initializer contract", §15 "Appendix G: the evidence log"; before §16 References | conforms (seven appendices; an engine-seam study of a cross-module scenario, not a feature proposal) |
 | `SIMD.md` | 9 | canonical slots | §2 "What the spec demands"; §3 "What the spec does not demand" | — | conforms (wording) |
@@ -286,16 +288,16 @@ authoritative per-item status is each note's §7 plan.
 | `TYPE_IMPORTS.md` | 9 | canonical | none | — | conforms exactly |
 | `TYPE_MODEL.md` | 9 | canonical | §2 "What a unified type store must guarantee"; §3 "What the type store is free to choose" | — | conforms exactly (internal design note) |
 
-Reading (re-checked 2026-12-02, working tree on `2254972`): **twenty-nine** notes match §2 exactly; **two** reword §2/§3 and keep the nine slots
-(`SIMD.md`, `THREADS.md`); **eleven** put a section before the references
+Reading (re-checked 2026-12-02, working tree on `experiment/managed-webassembly-elf`): **thirty** notes match §2 exactly; **two** reword §2/§3 and keep the nine slots
+(`SIMD.md`, `THREADS.md`); **twelve** put a section before the references
 (`COMPILER_POLICY.md`, `COMPONENT_MODEL.md`, `CONFIGURATION.md`, `GC.md`,
 `JS_INTEGRATION.md`, `LEGACY_EXCEPTIONS.md`, `MANAGED_WEBASSEMBLY.md`,
-`MEMORY_PROVIDER.md`,
+`MEMORY_PROVIDER.md`, `RELOCATABLE_WASM.md`,
 `SHARING_LINEAR_MEMORY.md`, `STACK_SWITCHING.md`, `SYNTHETIC_OBJECTS.md`), so
 their References is §10, §11 or §16 rather than §9 (the one unnumbered appendix,
 `SYNTHETIC_OBJECTS.md` Appendix A, keeps §9) — `JS_INTEGRATION.md`
 among them also surveys seven proposals; and **one** uses the grouped variant
-(`SMALL_PROPOSALS.md`). That is all forty-three notes. No note is missing a slot,
+(`SMALL_PROPOSALS.md`). That is all forty-four notes. No note is missing a slot,
 none is missing its front matter, and no note puts anything after its references.
 `TYPE_MODEL.md` conforms to the nine slots but is an internal type-store design
 note, not a WebAssembly feature proposal; `MEMORY_PROVIDER.md`,

@@ -191,6 +191,9 @@ deliberately, with the class the row names.
 - **No component-first scope.** Core modules are the first representation because the
   schema is tractable (§11). A component representation is a separate milestone with
   its own identity problem, not a footnote.
+  *On the `experiment/managed-webassembly-elf` branch this order is deliberately
+  inverted — components first, in an ELF dialect — see §11.7; the milestone it
+  belongs to is still `MWA-7`, and the inversion is an experiment, not a re-plan.*
 - **No requirement that every module be packed.** A plain `.wasm` and a container
   coexist; a host mixes them freely.
 
@@ -495,6 +498,20 @@ So the container is not a replacement for `wasm-ld`; it is what is left when `wa
 cannot be run. §7's stop conditions keep that ordering: if a rebuild is possible, the
 packer should lose.
 
+**The competitor was measured, not argued** (2026-12-02, on the
+`experiment/managed-webassembly-elf` branch): [`RELOCATABLE_WASM.md`](RELOCATABLE_WASM.md)
+runs the toolchain and reports the three answers this subsection depends on. A Go
+`wasip1` module is fully linked, defines and exports its own memory, and has no
+relocatable form (`RWO1`); its linker has no `-import-memory`, no `-shared` and no
+PIC mode (`RWO2`). The linking convention has **no data-symbol import** — an undefined
+data symbol is a link error, and `--allow-undefined` silently resolves it to address
+zero (`RWO3`) — so an object cannot be linked against a prebuilt module. Layout is a
+link-time absolute (`--import-memory` leaves `.data` at `65536`, `RWO4`), and the one
+load-address-independent form is PIC `--shared`, which needs a rebuild and a
+cooperating loader (`RWO5`). Nothing in any of it supplies an allocator (`RWO6`).
+That is the measured version of the paragraph above: the in-spec format wins exactly
+where a rebuild is possible, and the packer keeps the case where it is not.
+
 ### 9.3 What an ELF/PE envelope buys — and what it does not
 
 **It buys tooling interoperability.** `readelf`, `objdump`, `llvm-objdump` and a
@@ -773,6 +790,50 @@ makes.
   the packer may pre-apply it, but the two must agree or the pass stays.
 
 
+### 11.7 The experiment branch: component-first, ELF-first
+
+This branch inverts §7's order on purpose, because the two things that order was
+protecting — a decodable schema and a cheap envelope — are exactly what an
+experiment should find out cheaply. Three decisions differ from §7:
+
+| §7 says | The branch does | Why |
+|---|---|---|
+| `MWA-1`/`MWA-2`: own magic first, core modules first, ELF later (`MWAD7`) | an ELF64 dialect first, and components first | the envelope is what the tooling story rests on (`readelf` reads it on day one), and a component is the harder artifact: a slice that works there works for a module |
+| §3: "no component-first scope" | `Component` is the first and only artifact the container carries | components embed their core modules as section payloads, so one path covers more of the model per line of code |
+| §10.2's chunk ids (`TYPE`, `IMEX`, `DEFN`, …) | one chunk per **component section**, named `.wj.chunk.N` | stage 1 of W3 (§11.1): the envelope, the provenance and the refusal order land first; the typed tables then replace payloads section kind by section kind |
+
+The slice that exists on the branch (`WasmBase/WasmManagedContainer.{hpp,cpp}`, one
+class **A** engine-side reader plus the writer beside it):
+
+| Piece | Value |
+|---|---|
+| identification | `\x7fELF`, `ELFCLASS64`, `ELFDATA2LSB`, `EV_CURRENT`, `e_type = ET_REL` (a processing input, not a loadable image), `e_machine = EM_NONE` (there is no allocated `EM_*` for WebAssembly, and the payload is not native code), no program header table |
+| table of contents | the ELF **section table**, which is §10.2's chunk table under another name: `.shstrtab`, `.note.wasmjit`, then `.wj.chunk.NN` per chunk, 8-byte aligned, non-overlapping, bounded |
+| provenance | a single `SHT_NOTE` named `WASMJIT`: format version, artifact kind, flags, `Hash128` of the input bytes, `Hash128` of the representation, chunk count (M4) |
+| chunk framing | a 16-byte fixed header inside each section: kind, reserved, `Crc32C` of the payload, payload length — so a chunk is verified before it is read (M1, §10.4 step 6) |
+| refusal order | §10.4, with the ELF steps replacing the magic step: header → sizes → version → reserved → table bounds/overlap → per-chunk CRC → per-chunk structure → decode → validate |
+| round trip | `Artifact::parse` → encode → decode → `validate()`; the encode is byte-deterministic, and a decoded component re-encodes without its source artifact to the same chunk payloads (the source hash differs, because there is no source to hash) |
+
+The writer lives beside the reader in `WasmBase` on this branch, because the
+round-trip proof is a test and the test links the engine; moving it to `Tools/`
+is `MWA-3` and changes no chunk id, no bound and no refusal step.
+
+The envelope was checked against a reader that is not ours: `readelf -h` prints
+`ELF64`, `REL`, `Machine: None` and `Start of section headers: 312`; `readelf -S`
+lists `.shstrtab`, `.note.wasmjit` and `.wj.chunk.0…N`; `readelf -n` prints the
+note under owner `WASMJIT` with a 48-byte descriptor. That is the tooling half of
+§9.3, measured rather than assumed. The suite's `[managed-container]` tag pins the
+round trip, the determinism, the re-encode without the source artifact and five
+refusals.
+
+What it is **not** yet, stated so the stage boundary is visible: a chunk's payload
+is the component section's body as the parser read it, so the canonical LEB
+encoding is still inside — W1's weakness, moved from the file to the section. The
+typed tables of §10.2 are stage 2, and until they replace a payload, the container
+is a re-framing with provenance, not a decoded-field re-encoding. That is the
+honest reading of a first experiment step, and §15's evidence log records it as
+such rather than as a shipped format.
+
 ## 12. Appendix D: the three jobs, priced
 
 ### 12.1 Assigning the layout
@@ -1003,12 +1064,33 @@ external precedents in §9.
   before the dependency bump. It proves **nothing** about a format that does not
   exist, and it is quoted here only as the baseline the note must not disturb.
 
+### 15.1 The experiment branch's first slice (2026-12-02, `experiment/managed-webassembly-elf`)
+
+The log above is the study's baseline and is kept as such. This entry records what
+the branch added, so the two are not confused:
+
+| Command | Result |
+|---|---|
+| `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
+| `./Test/WasmJit '[managed-container]'` | **94 assertions in 6 cases, all passed** |
+| `./Test/WasmJit` | **23,505 assertions in 909 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `doxygen Doxyfile` | exit 0, **no warnings** |
+| `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
+
+What this does **not** claim: no CLI (`MWA-3`), no layout chunk (`MWA-4`), no
+rewrite (`MWA-5`), no engine entry point (`MWA-6`), no core-module container, and
+no fuzzing beyond the five named refusals. The chunk payload is still the section
+body, so §11.1's W1 objection stands until the typed tables land.
+
 ## 16. References
 
 - [`SHARING_LINEAR_MEMORY.md`](SHARING_LINEAR_MEMORY.md) — §2.5 (the preferred
   end-state), §8.2 (the disjointness assertion), §10 (the toolchain matrix), §12 (the
   linker question and the 80% the engine already does), §13 (front-end allocator
   injection) and §14 (the initializer contract this note composes with).
+- [`RELOCATABLE_WASM.md`](RELOCATABLE_WASM.md) — the experiment that measured
+  §9.2's competitor (`RWO1`–`RWO7`), and the reason the packer's niche is stated
+  against evidence rather than an argument.
 - [`MEMORY_PROVIDER.md`](MEMORY_PROVIDER.md) — `MP-4` and `MPD4`: why a per-tenant
   byte quota is not a security boundary.
 - [`LEGACY_EXCEPTIONS.md`](LEGACY_EXCEPTIONS.md) — the front-end pass that proves a
@@ -1044,6 +1126,10 @@ external precedents in §9.
   — the specified boundary a component representation would decode to.
 - [System V ABI, ELF gABI](https://refspecs.linuxfoundation.org/elf/gabi4+/contents.html)
   — the section/segment model §9.1 borrows and §9.3 refuses to depend on.
+- [Executable and Linkable Format](https://en.wikipedia.org/wiki/Executable_and_Linkable_Format)
+  — the overview of the convention this note's container dialect is written in
+  (§10.5), and the ELF64 header/section-table vocabulary `WasmManagedContainer.hpp`
+  encodes.
 - [PE/COFF specification](https://learn.microsoft.com/en-us/windows/win32/debug/pe-format)
   and [ECMA-335](https://ecma-international.org/publications-and-standards/standards/ecma-335/)
   — the managed-assembly precedent the name comes from.
