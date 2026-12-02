@@ -1085,8 +1085,22 @@ table back gives the distribution the note had been assuming:
 So a type section falls back **37% of the time it exists** (22 of 59), because of
 the two AST-bearing kinds. That is not a corner case, and it reorders what comes
 next: the declaration grammar (`Component`/`Instance` declarations) is the largest
-remaining *functional* gap, while promoting `CMOD`'s section records to real module
-chunks is structural fidelity for modules that already round-trip.
+remaining *functional* gap.
+
+**The first attempt at that grammar was reverted, and the reason is recorded here so
+the next one does not repeat it.** The writers and readers for all five
+`ComponentDecl` kinds (and the four `InstanceDecl` kinds) were implemented —
+recursive, depth-bounded at `kTypeDeclarationNesting`, reusing the `CALI` alias
+record and the `CCAN` value-type record — and the section predicate was rewritten to
+accept every definition whose AST is still present. The corpus then reported **22 →
+32** fallbacks instead of the expected 0: ten components that the old conservative
+predicate accepted are now refused, and the encode path never runs for them.
+
+So the grammar was not shipped. What the next attempt needs is not more code but one
+measurement: a probe that prints `definition.kind`, `definition.declarations.index()`
+and `definition.id` for each definition the predicate refuses, run over
+`annotated-names_031.wasm` (53 bytes, one 43-byte type section, one `component` type
+with two declarations) — a file the predicate must accept and does not.
 
 The 8× size ratio is also the honest cost: a 186-byte component is all envelope.
 The dialect is designed for artifacts where the payload dominates, and the note's
