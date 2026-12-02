@@ -55,7 +55,8 @@ per-backend verdict is §13.
   [`docs/proposals/SHARING_LINEAR_MEMORY.md`](docs/proposals/SHARING_LINEAR_MEMORY.md)
   §13 for the one this has already resisted, and
   [`docs/proposals/MANAGED_WEBASSEMBLY.md`](docs/proposals/MANAGED_WEBASSEMBLY.md)
-  for the package format priced as build-time tooling rather than an engine feature.
+  for the package format, priced as a build-time packer plus one additive engine
+  reader rather than a linker.
 - **Current milestone: API/ABI stability.** Declared and measured in
   [`docs/API_ABI_STABILITY.md`](docs/API_ABI_STABILITY.md): four gates (a
   production-grade LibJIT backend, additive-only evolution, a backend set that
@@ -205,7 +206,7 @@ one sentence, and the detail belongs to the note.
 | [`SYNTHETIC_OBJECTS.md`](docs/proposals/SYNTHETIC_OBJECTS.md) | Synthetic objects | — | `█████████████░░░░░░░` plan under way — `SO-1`, `SO-2`, `SO-3`, `SO-6`, `SO-7` shipped; `SO-4` partial (`SO21`); `SO-5` gated | Host types intern, allocate and hold references; descriptors generate C, Rust, WIT, Kotlin and C++ |
 | [`CONFIGURATION.md`](docs/proposals/CONFIGURATION.md) | Engine configuration and budgets | — | `███████████████████░` 97% — every in-scope gap closed; `CFG-8` fuel is LibJIT-only | Per-runtime budget (4 GiB default), category caps, limits, release paths, introspection |
 | [`SHARING_LINEAR_MEMORY.md`](docs/proposals/SHARING_LINEAR_MEMORY.md) | One memory, many modules | — | `██████████████░░░░░░` study — `SLM-0`/`SLM-6` done; the recipe is `SLM-1`…`SLM-4` | Aliasing ships and the toolchain matrix is measured; accounting stays per store |
-| [`MANAGED_WEBASSEMBLY.md`](docs/proposals/MANAGED_WEBASSEMBLY.md) | A build-time container for preprocessed artifacts | — | `██░░░░░░░░░░░░░░░░░░` study — `MWA-0` done; the format is `MWA-1`…`MWA-8` | Feasible as tooling, not as an engine feature: payload plus overlay, no re-encoder |
+| [`MANAGED_WEBASSEMBLY.md`](docs/proposals/MANAGED_WEBASSEMBLY.md) | A non-canonical re-encoding the engine decodes into a module or component | — | `██░░░░░░░░░░░░░░░░░░` study — `MWA-0` done; the format is `MWA-1`…`MWA-8` | Packer plus one additive engine decoder; the dlopen-like loader is an aspiration |
 | [`COMPILER_POLICY.md`](docs/proposals/COMPILER_POLICY.md) | Compilation policy | — | `█████████████████░░░` 90% — `CP-1`…`CP-5` shipped; the interpreter is build-blocked | Three axes as enums plus a capability query; lax fallback is module-granular only |
 | [`MEMORY_PROVIDER.md`](docs/proposals/MEMORY_PROVIDER.md) | The memory provider | study + `MP-1` | `████████████████████` 100% — `MP-0`…`MP-2` shipped; `MP-3`/`MP-4` are decisions | `Reserved` backing plus an embedder factory; the default behaviour is unchanged |
 | [`PROFILES.md`](docs/proposals/PROFILES.md) | Language profiles | proposal | `████████████████████` 100% | Full, scalar and the deterministic intersection; `{N,T}` alone is refused |
