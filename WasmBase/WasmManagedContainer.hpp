@@ -118,11 +118,13 @@ enum class ChunkKind : uint8_t {
 	//! A typed table of `ComponentTypeDef` records (component section 7).
 	TypeDefs = 10,
 	//! A typed table of `CoreTypeDef` records (component section 3).
-	CoreTypes = 11
+	CoreTypes = 11,
+	//! A core module's sections (component section 1).
+	Modules = 12
 };
 
 //! The highest chunk kind this revision's reader accepts.
-inline constexpr uint8_t kMaxChunkKind = static_cast<uint8_t>(ChunkKind::CoreTypes);
+inline constexpr uint8_t kMaxChunkKind = static_cast<uint8_t>(ChunkKind::Modules);
 
 //! The provenance record carried in `.note.wasmjit`.
 /** \brief Version, kind, hashes and chunk count of one container. */

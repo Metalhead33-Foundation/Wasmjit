@@ -706,7 +706,7 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | 2 | `CINS` | 5 `instance` | typed `ComponentInstance` table |
 | 3 | `CALI` | 6 `alias` | typed `Alias` table |
 | 4 | `CSTA` | 9 `start` | typed `Start` table |
-| — | `CMOD` | 1 `core module` | raw; a core module is a module, and its representation is `MWA-2` for modules |
+| 12 | `CMOD` | 1 `core module` | the module's sections, each length-prefixed and bounded |
 | 11 | `CREC` | 3 `core type` | typed `CoreTypeDef` table, when every definition is a recursive group carrying its AST |
 | 9 | `CSUB` | 4 `nested component` | a nested container, decoded recursively |
 | 10 | `CTYP` | 7 `type` | typed `ComponentTypeDef` table, when every definition is one the parser interned |
@@ -754,6 +754,7 @@ than a silent cast.
 | `CVAL` | `ComponentValueType`, `u32 length`, then `length` bytes of encoded initialiser, kept verbatim |
 | `CTYP` | one row per definition, in section order: `u16 kind`, `u16 flags`, `u8 primitive`, `u32 length`, `u32 nameCount` with an `(offset, length)` pair per name, `u32 childCount` with `u8 slot` (`0` absent, `1` primitive, `2` local index) + `u8 primitive` + `u32 index` per child, `u32 paramCount`, then the resource payload (`u8 opcode`, `i32 heap`, `u8 exact`, `u8 shared`, `u8 hasDestructor`, `u32 destructor`, `u8 abstract`) |
 | `CREC` | one row per definition, in section order: `u8 kind`, `u8 isRecGroup`, `u32 memberCount`, then per member `u8 isFinal`, `u8 isShared`, `u32 supertypeCount` + `u32` per supertype, `u8 hasDescriptor` + `u32`, `u8 hasDescribes` + `u32`, `u8 compositeTag` (`0` func, `1` struct, `2` array, `3` cont) and its payload — func: two `u32` counts with a storage type each (`u8 packed`, `u8 opcode`, `i32 heap`, `u8 exact`, `u8 shared`); struct: `u32 count` with a storage type + `u8 mutable` each; array: one field; cont: one `u32` function type index |
+| `CMOD` | no row schema: the payload is the module's sections in file order, `u8 id`, `u32 size`, then `size` bytes. The preamble is implied rather than stored, and a decoder rebuilds the byte stream (`\0asm`, version, then each `id` + LEB128 size + body) and hands it to the engine's own module parser, so the container cannot invent a module the parser would refuse. Promoting these section records to real chunks of a module container (`TYPE`/`IMEX`/`DEFN`/`CODE`/`SEGM`, §10.2) is the next step and needs no change to this row's meaning |
 | `CSUB` | no row schema: the payload **is** a whole container. The writer encodes the nested component recursively with the section payload as its artifact bytes (a nested component was parsed from that payload, so its own section offsets are payload-relative), and the reader builds a container over the payload and decodes it at depth + 1 |
 
 **What the typed form adds to §10.4's refusal order,** between the per-chunk
@@ -924,10 +925,11 @@ note under owner `WASMJIT` with a 48-byte descriptor. That is the tooling half o
 round trip, the determinism, the re-encode without the source artifact and five
 refusals.
 
-What it is **not** yet, stated so the stage boundary is visible: eleven of the
+What it is **not** yet, stated so the stage boundary is visible: twelve of the
 thirteen component section kinds are carried (§10.6 — `CCIN`, `CINS`, `CALI`,
-`CSTA`, `CREC`, `CTYP`, `CCAN`, `CIMP`, `CEXP`, `CVAL` typed, `CSUB` recursive),
-and the other two still carry their section body, so for
+`CSTA`, `CMOD`, `CREC`, `CTYP`, `CCAN`, `CIMP`, `CEXP`, `CVAL` typed, `CSUB`
+recursive), and the last one is `Custom`, which stays raw by design; for the
+module-side kinds
 those the canonical LEB encoding is inside — W1's weakness, moved from the file to
 the section. The remaining order is fixed by the dependency, not by taste:
 `CTYP` is next, and measuring it changed the plan twice. First: a type section
@@ -947,8 +949,10 @@ interning when a child is a local index, which is how the parser gets the same
 behaviour today). The closed mode stays as it is: a packer that wants identity
 must not silently reinterpret a local index. `CREC` needed no engine work at all: `Subtype` names
 supertypes and a continuation's function type by *local index*, so the core type
-section is syntax too and its AST is already portable. `CMOD` is what remains,
-because a core module is a module and its representation is `MWA-2`'s other half,
+section is syntax too and its AST is already portable. `CMOD` is now carried as well, as the
+module's own sections rather than as an opaque blob; promoting those to real chunks
+of a module container (`TYPE`/`IMEX`/`DEFN`/`CODE`/`SEGM`) is the next step, and it
+needs no change to what the chunk means,
 whose parser scratch `releaseParserAst()` clears and which therefore need the
 registry path of `MWA4`, and `CSUB` last.
 The typed tables are also not yet *editable* in the sense `MWA-5` needs: a layout

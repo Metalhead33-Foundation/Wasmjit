@@ -527,6 +527,9 @@ ChunkKind typedKindFor(ComponentSectionType type, bool unique)
 {
 	// One nested component per section, in file order, so this kind needs no
 	// uniqueness rule: the writer keeps a cursor (`NestedComponents`).
+	// One core module per section, in file order: the writer keeps a cursor
+	if (type == ComponentSectionType::CoreModule)
+		return ChunkKind::Modules;
 	if (type == ComponentSectionType::NestedComponent)
 		return ChunkKind::NestedComponents;
 	if (!unique)
@@ -1210,10 +1213,46 @@ std::vector<CoreTypeDef> decodeCoreTypes(const TypedTable& table)
 	return definitions;
 }
 
+std::unique_ptr<Module> decodeModule(const TypedTable& table, WASM::Store& store,
+			std::vector<std::byte>& image)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	MemoryDevice rebuilt(Elv::Io::Mode::WRITE);
+	static const uint8_t preamble[8] = { 0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00 };
+	rebuilt.write(preamble, 1, sizeof(preamble));
+	for (uint32_t i = 0; i < table.count; ++i) {
+		uint8_t id = 0;
+		uint32_t size = 0;
+		stream >> id >> size;
+		// One byte per element, so the chunk bounds every section body.
+		checkCount(size, table);
+		rebuilt.write(&id, 1, 1);
+		// The size is a LEB128 in a core module, so encode it as one.
+		uint32_t left = size;
+		do {
+			uint8_t byte = static_cast<uint8_t>(left & 0x7F);
+			left >>= 7;
+			if (left != 0)
+				byte |= 0x80;
+			rebuilt.write(&byte, 1, 1);
+		} while (left != 0);
+		if (size != 0) {
+			std::vector<std::byte> body(size);
+			device.read(body.data(), 1, size);
+			rebuilt.write(body.data(), 1, size);
+		}
+	}
+	expectRowsEnd(device, table);
+	image = rebuilt.getBuffer();
+	ConstBufferDevice moduleDevice(image);
+	return Module::parseNested(moduleDevice, image.size(), store);
+}
+
 // Appends one typed chunk to a component, mirroring the parser's
 // `definitions` bookkeeping for that section kind.
 void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
-		Component& component)
+		Component& component, ComponentSection& section)
 {
 	const TypedTable table = openTyped(payload);
 	switch (kind) {
@@ -1310,116 +1349,59 @@ void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
 		}
 		break;
 	}
+	case ChunkKind::Modules: {
+		// Keep the rebuilt module image: a core module retains no bytes of its
+		// own, and a re-encode without the source artifact needs them.
+		std::vector<std::byte> image;
+		component.coreModules.push_back(decodeModule(table, component.store(), image));
+		section.size = static_cast<uint32_t>(image.size());
+		section.data.assign(reinterpret_cast<const uint8_t*>(image.data()),
+				reinterpret_cast<const uint8_t*>(image.data()) + image.size());
+		component.definitions.push_back({ ComponentDefinitionKind::CoreModule,
+			static_cast<uint32_t>(component.coreModules.size() - 1) });
+		break;
+	}
 	case ChunkKind::RawSection:
 		refuse("a raw chunk reached the typed decoder");
 	}
 }
 } // namespace
 
-std::vector<std::byte> encodeComponent(const Component& component,
+// A core module stops being an opaque blob and becomes its sections: each one
+// length-prefixed and bounded by the chunk, in file order. The preamble is not
+// stored — it is implied — and the decoder rebuilds the byte stream and hands it
+// to the engine's own module parser, so the two cannot disagree.
+std::vector<std::byte> encodeModule(const Module& module,
 		std::span<const std::byte> artifactBytes)
 {
-	// 1. One payload per section: from the record when it carries one, else from
-	//    the artifact the component was parsed from.
-	std::vector<std::vector<std::byte>> payloads;
-	payloads.reserve(component.sections.size());
-	for (const ComponentSection& section : component.sections) {
-		std::vector<std::byte> payload;
-		if (!section.data.empty()) {
-			if (section.data.size() != section.size)
-				refuse("a section record's payload does not match its declared size");
-			payload.resize(section.data.size());
-			std::memcpy(payload.data(), section.data.data(), section.data.size());
-		} else if (section.size != 0) {
-			if (section.offset > artifactBytes.size()
-					|| section.size > artifactBytes.size() - section.offset)
-				refuse("a section record lies outside the input artifact");
-			const auto begin = artifactBytes.begin()
-					+ static_cast<std::ptrdiff_t>(section.offset);
-			payload.assign(begin, begin + section.size);
-		}
-		payloads.push_back(std::move(payload));
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const Section& section : module.sections) {
+		if (section.offset > artifactBytes.size()
+				|| section.size > artifactBytes.size() - section.offset)
+			refuse("a core module section lies outside its own bytes");
+		rows << static_cast<uint8_t>(section.type) << section.size;
+		if (section.size != 0)
+			rowsDevice.write(artifactBytes.data() + section.offset, 1, section.size);
 	}
+	const PoolWriter pool;
+	return typedPayload(static_cast<uint32_t>(module.sections.size()), pool,
+			rowsDevice.getBuffer());
+}
 
-	// 1b. A kind with a typed form is only encoded when the component holds
-	//     exactly one section of it; two sections of one kind stay raw.
-	std::size_t nestedCursor = 0;
-	std::vector<std::size_t> sectionCounts(
-			static_cast<std::size_t>(ComponentSectionType::Value) + 1, 0);
-	for (const ComponentSection& section : component.sections)
-		++sectionCounts[static_cast<std::size_t>(section.type)];
-
-	// 2. Frame every chunk and fold the representation hash over its payloads.
-	Fnv1a128 representation;
-	std::vector<FramedChunk> framed;
-	framed.reserve(payloads.size());
-	for (std::size_t i = 0; i < payloads.size(); ++i) {
-		const ComponentSectionType type = component.sections[i].type;
-		ChunkKind kind = typedKindFor(type,
-				sectionCounts[static_cast<std::size_t>(type)] == 1);
-		// A type section is only typed when every definition is one the parser
-		// interned; a component or instance type keeps its declaration AST.
-		if (kind == ChunkKind::TypeDefs && !canEncodeTypes(component))
-			kind = ChunkKind::RawSection;
-		// Likewise a core type section: only a recursive group still carrying its
-		// parser AST is encodable.
-		if (kind == ChunkKind::CoreTypes && !canEncodeCoreTypes(component))
-			kind = ChunkKind::RawSection;
-		std::vector<std::byte> payload;
-		switch (kind) {
-		case ChunkKind::CoreInstances:
-			payload = encodeCoreInstances(component.coreInstances);
-			break;
-		case ChunkKind::Instances:
-			payload = encodeInstances(component.instances);
-			break;
-		case ChunkKind::Aliases:
-			payload = encodeAliases(component.aliases);
-			break;
-		case ChunkKind::Starts:
-			payload = encodeStarts(component.starts);
-			break;
-		case ChunkKind::Imports:
-			payload = encodeImports(component.imports);
-			break;
-		case ChunkKind::Exports:
-			payload = encodeExports(component.exports);
-			break;
-		case ChunkKind::Canons:
-			payload = encodeCanons(component.canons);
-			break;
-		case ChunkKind::Values:
-			payload = encodeValues(component.values);
-			break;
-		case ChunkKind::TypeDefs:
-			payload = encodeTypes(component, component.store().types().store());
-			break;
-		case ChunkKind::CoreTypes:
-			payload = encodeCoreTypes(component);
-			break;
-		case ChunkKind::NestedComponents:
-			if (nestedCursor >= component.components.size())
-				refuse("a nested component section has no parsed component");
-			// A nested component was parsed from this section's payload, so its
-			// section offsets are relative to that payload, not to the file.
-			payload = encodeComponent(*component.components[nestedCursor++],
-				std::span<const std::byte>(payloads[i].data(), payloads[i].size()));
-			break;
-		case ChunkKind::RawSection:
-			payload = std::move(payloads[i]);
-			break;
-		}
-		representation.update(payload);
-		framed.push_back(frameChunk(kind, type, payload));
-	}
-
+// Assembles the ELF64 dialect around already framed chunks. Everything
+// artifact-specific is in `framed` and in the note: a component and a core
+// module differ only in their chunk kinds and in `kind`.
+std::vector<std::byte> assembleContainer(std::vector<FramedChunk> framed,
+		ArtifactKind kind, const Elv::Util::Hash128& sourceHash,
+		const Elv::Util::Hash128& representationHash)
+{
 	ContainerNote note;
-	note.kind = ArtifactKind::Component;
-	note.sourceHash = Elv::Util::fnv1a128(artifactBytes);
-	note.representationHash = representation.finalize();
+	note.kind = kind;
+	note.sourceHash = sourceHash;
+	note.representationHash = representationHash;
 	note.chunkCount = static_cast<uint32_t>(framed.size());
 	const std::vector<std::byte> noteBlob = buildNote(note);
-
 	// 3. Section names.
 	std::vector<std::byte> shstrtab;
 	const auto addName = [&shstrtab](std::string_view name) {
@@ -1498,6 +1480,116 @@ placed[kFixedSectionCount + i].size, kSectionAlignment);
 
 	return out.getBuffer();
 }
+std::vector<std::byte> encodeComponent(const Component& component,
+		std::span<const std::byte> artifactBytes)
+{
+	// 1. One payload per section: from the record when it carries one, else from
+	//    the artifact the component was parsed from.
+	std::vector<std::vector<std::byte>> payloads;
+	payloads.reserve(component.sections.size());
+	for (const ComponentSection& section : component.sections) {
+		std::vector<std::byte> payload;
+		if (!section.data.empty()) {
+			if (section.data.size() != section.size)
+				refuse("a section record's payload does not match its declared size");
+			payload.resize(section.data.size());
+			std::memcpy(payload.data(), section.data.data(), section.data.size());
+		} else if (section.size != 0) {
+			if (section.offset > artifactBytes.size()
+					|| section.size > artifactBytes.size() - section.offset)
+				refuse("a section record lies outside the input artifact");
+			const auto begin = artifactBytes.begin()
+					+ static_cast<std::ptrdiff_t>(section.offset);
+			payload.assign(begin, begin + section.size);
+		}
+		payloads.push_back(std::move(payload));
+	}
+
+	// 1b. A kind with a typed form is only encoded when the component holds
+	//     exactly one section of it; two sections of one kind stay raw.
+	std::size_t nestedCursor = 0;
+	std::size_t moduleCursor = 0;
+	std::vector<std::size_t> sectionCounts(
+			static_cast<std::size_t>(ComponentSectionType::Value) + 1, 0);
+	for (const ComponentSection& section : component.sections)
+		++sectionCounts[static_cast<std::size_t>(section.type)];
+
+	// 2. Frame every chunk and fold the representation hash over its payloads.
+	Fnv1a128 representation;
+	std::vector<FramedChunk> framed;
+	framed.reserve(payloads.size());
+	for (std::size_t i = 0; i < payloads.size(); ++i) {
+		const ComponentSectionType type = component.sections[i].type;
+		ChunkKind kind = typedKindFor(type,
+				sectionCounts[static_cast<std::size_t>(type)] == 1);
+		// A type section is only typed when every definition is one the parser
+		// interned; a component or instance type keeps its declaration AST.
+		if (kind == ChunkKind::TypeDefs && !canEncodeTypes(component))
+			kind = ChunkKind::RawSection;
+		// Likewise a core type section: only a recursive group still carrying its
+		// parser AST is encodable.
+		if (kind == ChunkKind::CoreTypes && !canEncodeCoreTypes(component))
+			kind = ChunkKind::RawSection;
+		std::vector<std::byte> payload;
+		switch (kind) {
+		case ChunkKind::CoreInstances:
+			payload = encodeCoreInstances(component.coreInstances);
+			break;
+		case ChunkKind::Instances:
+			payload = encodeInstances(component.instances);
+			break;
+		case ChunkKind::Aliases:
+			payload = encodeAliases(component.aliases);
+			break;
+		case ChunkKind::Starts:
+			payload = encodeStarts(component.starts);
+			break;
+		case ChunkKind::Imports:
+			payload = encodeImports(component.imports);
+			break;
+		case ChunkKind::Exports:
+			payload = encodeExports(component.exports);
+			break;
+		case ChunkKind::Canons:
+			payload = encodeCanons(component.canons);
+			break;
+		case ChunkKind::Values:
+			payload = encodeValues(component.values);
+			break;
+		case ChunkKind::TypeDefs:
+			payload = encodeTypes(component, component.store().types().store());
+			break;
+		case ChunkKind::CoreTypes:
+			payload = encodeCoreTypes(component);
+			break;
+		case ChunkKind::Modules:
+			if (moduleCursor >= component.coreModules.size())
+				refuse("a core module section has no parsed module");
+			// A module parsed from this section's payload keeps payload-relative
+			// section offsets, so the payload is what its bytes are sliced from.
+			payload = encodeModule(*component.coreModules[moduleCursor++],
+				std::span<const std::byte>(payloads[i].data(), payloads[i].size()));
+			break;
+		case ChunkKind::NestedComponents:
+			if (nestedCursor >= component.components.size())
+				refuse("a nested component section has no parsed component");
+			// A nested component was parsed from this section's payload, so its
+			// section offsets are relative to that payload, not to the file.
+			payload = encodeComponent(*component.components[nestedCursor++],
+				std::span<const std::byte>(payloads[i].data(), payloads[i].size()));
+			break;
+		case ChunkKind::RawSection:
+			payload = std::move(payloads[i]);
+			break;
+		}
+		representation.update(payload);
+		framed.push_back(frameChunk(kind, type, payload));
+	}
+
+	return assembleContainer(std::move(framed), ArtifactKind::Component,
+			Elv::Util::fnv1a128(artifactBytes), representation.finalize());
+}
+
 
 ContainerReader::ContainerReader(std::span<const std::byte> bytes)
 	: bytes_(bytes)
@@ -1778,7 +1870,7 @@ public:
 				component->definitions.push_back({ ComponentDefinitionKind::Component,
 					static_cast<uint32_t>(component->components.size() - 1) });
 			} else {
-				Managed::applyTypedChunk(chunk.kind, payload, *component);
+				Managed::applyTypedChunk(chunk.kind, payload, *component, section);
 			}
 			component->sections.push_back(std::move(section));
 		}

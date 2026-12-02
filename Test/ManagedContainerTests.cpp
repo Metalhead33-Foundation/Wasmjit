@@ -303,6 +303,10 @@ TEST_CASE("managed container: record-only sections are typed, whatever the fixtu
 				case WASM::ComponentSectionType::Value:
 					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Values));
 					break;
+				case WASM::ComponentSectionType::CoreModule:
+					// One module per section, so this kind never needs the uniqueness rule.
+					CHECK(chunk.kind == WASM::Managed::ChunkKind::Modules);
+					break;
 				case WASM::ComponentSectionType::CoreType:
 					CHECK(chunk.kind == (unique && coreTypesTyped
 							? WASM::Managed::ChunkKind::CoreTypes
