@@ -1073,6 +1073,21 @@ That table is the whole point of the dialect in one screen: the chunk ids say
 which sections are typed and which are still raw, and `CRAW 7` twice shows the
 two-section fallback rule doing its job on a real file.
 
+**The tool measured the notes.** Packing the whole corpus and reading each chunk
+table back gives the distribution the note had been assuming:
+
+| Type section | Components |
+|---|---:|
+| present and fully typed (`CTYP`) | 37 |
+| present but fell back (`CRAW 7`) | **22** |
+| no type section at all | 81 |
+
+So a type section falls back **37% of the time it exists** (22 of 59), because of
+the two AST-bearing kinds. That is not a corner case, and it reorders what comes
+next: the declaration grammar (`Component`/`Instance` declarations) is the largest
+remaining *functional* gap, while promoting `CMOD`'s section records to real module
+chunks is structural fidelity for modules that already round-trip.
+
 The 8× size ratio is also the honest cost: a 186-byte component is all envelope.
 The dialect is designed for artifacts where the payload dominates, and the note's
 `MWAD` rows already price the alternative substrates.
