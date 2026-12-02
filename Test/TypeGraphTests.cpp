@@ -302,3 +302,48 @@ TEST_CASE("type graph: the corpus graphs and rebuilds every closed type",
 			<< rebuilt << " rebuilt, " << nominal << " nominal, " << open << " open, "
 			<< invalid << " not yet validatable");
 }
+
+// A type section is syntax: its children are local type indices. The parser
+// interns DefinedValue/Func/Resource definitions before validation, so a fresh
+// component still carries them with local-index children.
+TEST_CASE("type graph: a pre-validation definition graphs as syntax", "[typegraph]")
+{
+	std::size_t checked = 0;
+	for (const char* name : { "component_abi", "component_export_surface",
+				"component_coreinline", "component_runtime_string_encodings" }) {
+		INFO(name);
+		Fixture fixture(name);
+		WASM::Component& component = fixture.component();
+		WASM::TypeStore& store = fixture.store().types().store();
+		for (const WASM::ComponentTypeDef& definition : component.types) {
+			// A component or instance type keeps its declaration AST instead.
+			if (definition.id.isNone())
+				continue;
+			INFO(name << " definition " << definition.id.value);
+			WASM::PortableComponentGraph graph;
+			REQUIRE(store.portableComponentGraph(definition.id, graph,
+					WASM::PortableMode::Syntax));
+			++checked;
+
+			// Rebuilding a syntax graph does not intern (a local index must not be),
+			// so the oracle is the shape, not the identity.
+			const WASM::TypeId rebuilt = store.internComponentGraph(graph);
+			REQUIRE_FALSE(rebuilt.isNone());
+			WASM::PortableComponentGraph again;
+			REQUIRE(store.portableComponentGraph(rebuilt, again, WASM::PortableMode::Syntax));
+			REQUIRE(again.records.size() == graph.records.size());
+			for (std::size_t i = 0; i < graph.records.size(); ++i) {
+				CHECK(again.records[i].kind == graph.records[i].kind);
+				REQUIRE(again.records[i].children.size() == graph.records[i].children.size());
+				CHECK(again.records[i].names == graph.records[i].names);
+				for (std::size_t c = 0; c < graph.records[i].children.size(); ++c) {
+					CHECK(again.records[i].children[c].kind
+							== graph.records[i].children[c].kind);
+					CHECK(again.records[i].children[c].index
+							== graph.records[i].children[c].index);
+				}
+			}
+		}
+	}
+	CHECK(checked > 0);
+}

@@ -347,13 +347,17 @@ struct PortableChild {
 	enum class Kind : uint8_t {
 		Absent, //!< The payload carries no child here (an empty result arm, a payloadless case).
 		Primitive, //!< An inline primitive value type, which has no record of its own.
-		Record //!< An index into the graph's record list.
+		Record, //!< An index into the graph's record list.
+		//! A component-local type index, as a type section writes it. Only a
+		//! syntax-mode graph carries one.
+		LocalIndex
 	};
 	//! Which way the slot is filled.
 	Kind kind = Kind::Absent;
 	//! The primitive, when `kind` is `Primitive`.
 	PrimitiveValueType primitive = PrimitiveValueType::Invalid;
-	//! The graph index, when `kind` is `Record`.
+	//! The graph index when `kind` is `Record`, or the local type index when
+	//! `kind` is `LocalIndex`.
 	uint32_t index = 0;
 };
 
@@ -405,6 +409,18 @@ struct PortableComponentType {
 	bool hasDestructor = false;
 	//! True for an abstract `sub resource` import.
 	bool abstract = false;
+};
+
+//! How a graph names the types its records refer to.
+/** \brief Which kind of child reference a graph may carry. */
+enum class PortableMode : uint8_t {
+	//! Canonical identities only. A component-local type index is refused,
+	//! because it means nothing outside the component that wrote it.
+	Closed,
+	//! What a type section writes: children are local type indices, carried as
+	//! `LocalIndex` slots. This is syntax, and it is not interchangeable with a
+	//! closed graph.
+	Syntax
 };
 
 //! Records in dependency order: every child precedes its parent, root last.
@@ -610,10 +626,12 @@ public:
 	 *
 	 * \param type Canonical component type.
 	 * \param graph Receives the graph; cleared first.
+	 * \param mode Which child references the graph may carry; `Closed` by default.
 	 * \return True when the whole graph was built; false for a core type, an
 	 * unportable record, or a cycle.
 	 */
-	bool portableComponentGraph(TypeId type, PortableComponentGraph& graph) const;
+	bool portableComponentGraph(TypeId type, PortableComponentGraph& graph,
+			PortableMode mode = PortableMode::Closed) const;
 
 	/** \brief Rebuilds a portable graph and returns the root's identity.
 	 *
@@ -732,11 +750,11 @@ private:
 	friend class CoreTypeView;
 	friend class ComponentTypeView;
 	//! Appends one record and its reachable children; `index` receives its slot.
-	bool collectPortable(TypeId id, uint32_t& index,
+	bool collectPortable(TypeId id, uint32_t& index, PortableMode mode,
 			std::unordered_map<uint32_t, uint32_t>& done,
 			std::unordered_set<uint32_t>& active, PortableComponentGraph& graph) const;
 	//! Fills one portable record, recursing for the children it names.
-	bool describePortable(TypeId id, PortableComponentType& record,
+	bool describePortable(TypeId id, PortableComponentType& record, PortableMode mode,
 			std::unordered_map<uint32_t, uint32_t>& done,
 			std::unordered_set<uint32_t>& active, PortableComponentGraph& graph) const;
 	//! Appends one component record and returns its fresh `TypeId`.

@@ -709,7 +709,7 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | — | `CMOD` | 1 `core module` | raw; a core module is a module, and its representation is `MWA-2` for modules |
 | — | `CREC` | 3 `core type` | raw; needs the core half of the same accessor, which is not written yet |
 | 9 | `CSUB` | 4 `nested component` | a nested container, decoded recursively |
-| — | `CTYP` | 7 `type` | raw; needs the accessor's *syntax* mode (§11.7, §11.8), because a type section names children by local index |
+| — | `CTYP` | 7 `type` | raw; the accessor's *syntax* mode exists (§11.8), so only the chunk and its row schema are missing |
 | 7 | `CCAN` | 8 `canon` | typed `Canon` table |
 | 5 | `CIMP` | 10 `import` | typed `ImportDecl` table |
 | 6 | `CEXP` | 11 `export` | typed `ComponentExport` table |
@@ -987,12 +987,22 @@ Two things the corpus found that the fixtures could not:
     the stronger property that survives: rebuild, then graph the result again and
     compare the shapes.
 
-**One mode is not enough.** The accessor resolves a `TypeId` into *identity-bearing*
+**Both modes now exist.** `PortableMode::Syntax` carries a child slot as a
+`LocalIndex` — the numbering a type section uses — and `internComponentGraph`
+routes such a child through `ComponentValueType{TypeIndex}`, which the adders
+deliberately do not intern (the same path the parser takes, so a parser-built and
+a codec-built record agree). `PortableMode::Closed` still refuses a local index,
+and that refusal is the contract: a packer wanting identity must not silently
+reinterpret one. `[typegraph]` proves the syntax path on pre-validation
+components — a definition graphs, rebuilds and re-graphs to the same shapes, with
+local indices preserved — which is what `CTYP` will encode.
+
+**Why two modes and not one relaxed rule.** The accessor resolves a `TypeId` into *identity-bearing*
 records, and that is what it must do for a packer that wants to carry a closed
 type. A type *section*, by contrast, is syntax: its children are local indices
 (`ComponentValueType::Kind::TypeIndex`), which the closed mode refuses by design.
-Both are needed and they must not be confused, so the next slice adds the mode as
-an explicit parameter rather than relaxing the refusal.
+Both are needed and they must not be confused, which is why the mode is an
+explicit parameter rather than a relaxed refusal.
 
 The core domain (`CREC`) still needs its own half — `CanonStorageType`,
 `CanonFieldType` and concrete `CanonHeapType`s are `TypeId`-bearing in the same
@@ -1238,8 +1248,8 @@ the branch added, so the two are not confused:
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
 | `./Test/WasmJit '[managed-container]'` | **296 assertions in 9 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
-| `./Test/WasmJit '[typegraph]'` | **685 assertions in 7 cases, all passed** (§11.8: four focused cases, one refusal, the seven-fixture sweep and the corpus sweep) |
-| `./Test/WasmJit` | **24,392 assertions in 919 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `./Test/WasmJit '[typegraph]'` | **775 assertions in 8 cases, all passed** (§11.8: four focused cases, one refusal, the seven-fixture sweep and the corpus sweep) |
+| `./Test/WasmJit` | **24,482 assertions in 920 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
 

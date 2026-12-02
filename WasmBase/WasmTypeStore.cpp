@@ -865,20 +865,21 @@ TypeId TypeStore::addComponentComponent(std::span<const ComponentDeclRecord> dec
 	return internable ? internComponent(std::move(key), create) : create();
 }
 
-bool TypeStore::portableComponentGraph(TypeId type, PortableComponentGraph& graph) const
+bool TypeStore::portableComponentGraph(TypeId type, PortableComponentGraph& graph,
+		PortableMode mode) const
 {
 	graph.records.clear();
 	std::unordered_map<uint32_t, uint32_t> done;
 	std::unordered_set<uint32_t> active;
 	uint32_t index = 0;
-	if (!collectPortable(type, index, done, active, graph)) {
+	if (!collectPortable(type, index, mode, done, active, graph)) {
 		graph.records.clear();
 		return false;
 	}
 	return true;
 }
 
-bool TypeStore::collectPortable(TypeId id, uint32_t& index,
+bool TypeStore::collectPortable(TypeId id, uint32_t& index, PortableMode mode,
 		std::unordered_map<uint32_t, uint32_t>& done,
 		std::unordered_set<uint32_t>& active, PortableComponentGraph& graph) const
 {
@@ -895,7 +896,7 @@ bool TypeStore::collectPortable(TypeId id, uint32_t& index,
 	if (!active.insert(id.value).second)
 		return false;
 	PortableComponentType record;
-	if (!describePortable(id, record, done, active, graph)) {
+	if (!describePortable(id, record, mode, done, active, graph)) {
 		active.erase(id.value);
 		return false;
 	}
@@ -906,7 +907,7 @@ bool TypeStore::collectPortable(TypeId id, uint32_t& index,
 	return true;
 }
 
-bool TypeStore::describePortable(TypeId id, PortableComponentType& out,
+bool TypeStore::describePortable(TypeId id, PortableComponentType& out, PortableMode mode,
 		std::unordered_map<uint32_t, uint32_t>& done,
 		std::unordered_set<uint32_t>& active, PortableComponentGraph& graph) const
 {
@@ -933,14 +934,23 @@ bool TypeStore::describePortable(TypeId id, PortableComponentType& out,
 				break;
 			case ComponentValueType::Kind::TypeId: {
 				uint32_t index = 0;
-				if (!collectPortable(TypeId{value.typeIndex}, index, done, active, graph))
+				if (!collectPortable(TypeId{value.typeIndex}, index, mode, done, active,
+						graph))
 					return false;
 				child.kind = PortableChild::Kind::Record;
 				child.index = index;
 				break;
 			}
+			case ComponentValueType::Kind::TypeIndex:
+				// A local index is the type section's own naming. A closed graph must
+				// not carry one — it means nothing outside the component — while a
+				// syntax graph is exactly what the section says.
+				if (mode != PortableMode::Syntax)
+					return false;
+				child.kind = PortableChild::Kind::LocalIndex;
+				child.index = value.typeIndex;
+				break;
 			default:
-				// A parser-local index means nothing outside one component.
 				return false;
 			}
 		}
@@ -1003,7 +1013,7 @@ bool TypeStore::describePortable(TypeId id, PortableComponentType& out,
 		// parser-time index is not an identity and is refused, not guessed.
 		uint32_t index = 0;
 		if (!collectPortable(TypeId{componentTypeRefs_[stored.payload]}, index,
-				done, active, graph))
+				mode, done, active, graph))
 			return false;
 		PortableChild child;
 		child.kind = PortableChild::Kind::Record;
@@ -1043,7 +1053,7 @@ bool TypeStore::describePortable(TypeId id, PortableComponentType& out,
 			PortableChild child;
 			if (!decl.type.isNone()) {
 				uint32_t index = 0;
-				if (!collectPortable(decl.type, index, done, active, graph))
+				if (!collectPortable(decl.type, index, mode, done, active, graph))
 					return false;
 				child.kind = PortableChild::Kind::Record;
 				child.index = index;
@@ -1100,6 +1110,13 @@ TypeId TypeStore::internComponentGraph(const PortableComponentGraph& graph)
 			}
 			out.kind = ComponentValueType::Kind::TypeId;
 			out.typeIndex = built[record.children[at].index].value;
+			return out;
+		case PortableChild::Kind::LocalIndex:
+			// Syntax: the index names a type of the component being decoded, not
+			// a record in this store. The adders below do not intern a record
+			// with such a child, which is exactly how the parser builds them.
+			out.kind = ComponentValueType::Kind::TypeIndex;
+			out.typeIndex = record.children[at].index;
 			return out;
 		}
 		ok = false;
@@ -1194,12 +1211,18 @@ TypeId TypeStore::internComponentGraph(const PortableComponentGraph& graph)
 
 		case TypeKind::ComponentOwn:
 		case TypeKind::ComponentBorrow: {
-			if (record.children.empty()
-					|| record.children[0].kind != PortableChild::Kind::Record
-					|| record.children[0].index >= built.size())
+			if (record.children.empty())
 				return TypeId{TypeId::kNone};
-			built.push_back(addComponentTypeRefCanonical(record.kind,
-					built[record.children[0].index]));
+			const PortableChild& child = record.children[0];
+			if (child.kind == PortableChild::Kind::LocalIndex) {
+				// Syntax names the resource by local index; `addComponentTypeRef`
+				// is the adder that keeps such a record uninterned.
+				built.push_back(addComponentTypeRef(record.kind, child.index));
+				break;
+			}
+			if (child.kind != PortableChild::Kind::Record || child.index >= built.size())
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentTypeRefCanonical(record.kind, built[child.index]));
 			break;
 		}
 		case TypeKind::ComponentStream:
