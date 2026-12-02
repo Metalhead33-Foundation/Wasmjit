@@ -373,6 +373,23 @@ std::vector<std::byte> encodeCanons(const std::vector<Canon>& records)
 			rowsDevice.getBuffer());
 }
 
+std::vector<std::byte> encodeValues(const std::vector<ValueDecl>& records)
+{
+	const PoolWriter pool;
+	MemoryDevice rowsDevice(Elv::Io::Mode::WRITE);
+	LittleWriter rows(rowsDevice);
+	for (const ValueDecl& record : records) {
+		if (record.encoded.size() != record.encodedLength)
+			refuse("a value record's payload disagrees with its declared length");
+		writeComponentValueType(rows, record.type);
+		rows << record.encodedLength;
+		if (!record.encoded.empty())
+			rowsDevice.write(record.encoded.data(), 1, record.encoded.size());
+	}
+	return typedPayload(static_cast<uint32_t>(records.size()), pool,
+			rowsDevice.getBuffer());
+}
+
 // Which sections have a typed form, and only when the component holds exactly
 // one section of that kind (the typed chunk carries no per-section count).
 ChunkKind typedKindFor(ComponentSectionType type, bool unique)
@@ -385,6 +402,7 @@ ChunkKind typedKindFor(ComponentSectionType type, bool unique)
 	case ComponentSectionType::Alias: return ChunkKind::Aliases;
 	case ComponentSectionType::Start: return ChunkKind::Starts;
 	case ComponentSectionType::Canon: return ChunkKind::Canons;
+	case ComponentSectionType::Value: return ChunkKind::Values;
 	case ComponentSectionType::Import: return ChunkKind::Imports;
 	case ComponentSectionType::Export: return ChunkKind::Exports;
 	default: return ChunkKind::RawSection;
@@ -809,6 +827,27 @@ std::vector<Canon> decodeCanons(const TypedTable& table)
 	return records;
 }
 
+std::vector<ValueDecl> decodeValues(const TypedTable& table)
+{
+	ConstBufferDevice device(table.rows);
+	LittleReader stream(device);
+	std::vector<ValueDecl> records;
+	records.reserve(table.count);
+	for (uint32_t i = 0; i < table.count; ++i) {
+		ValueDecl record;
+		record.type = readComponentValueType(stream);
+		stream >> record.encodedLength;
+		// One byte per element, so the row block bounds the payload.
+		checkCount(record.encodedLength, table);
+		record.encoded.resize(record.encodedLength);
+		if (record.encodedLength != 0)
+			device.read(record.encoded.data(), 1, record.encodedLength);
+		records.push_back(std::move(record));
+	}
+	expectRowsEnd(device, table);
+	return records;
+}
+
 // Appends one typed chunk to a component, mirroring the parser's
 // `definitions` bookkeeping for that section kind.
 void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
@@ -876,6 +915,15 @@ void applyTypedChunk(ChunkKind kind, std::span<const std::byte> payload,
 			component.canons.push_back(std::move(record));
 			component.definitions.push_back({ ComponentDefinitionKind::Canon,
 				static_cast<uint32_t>(component.canons.size() - 1) });
+		}
+		break;
+	}
+	case ChunkKind::Values: {
+		std::vector<ValueDecl> records = decodeValues(table);
+		for (ValueDecl& record : records) {
+			component.values.push_back(std::move(record));
+			component.definitions.push_back({ ComponentDefinitionKind::Value,
+				static_cast<uint32_t>(component.values.size() - 1) });
 		}
 		break;
 	}
@@ -947,6 +995,9 @@ std::vector<std::byte> encodeComponent(const Component& component,
 			break;
 		case ChunkKind::Canons:
 			payload = encodeCanons(component.canons);
+			break;
+		case ChunkKind::Values:
+			payload = encodeValues(component.values);
 			break;
 		case ChunkKind::RawSection:
 			payload = std::move(payloads[i]);

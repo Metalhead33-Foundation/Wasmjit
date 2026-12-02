@@ -284,6 +284,9 @@ TEST_CASE("managed container: record-only sections are typed, whatever the fixtu
 				case WASM::ComponentSectionType::Canon:
 					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Canons));
 					break;
+				case WASM::ComponentSectionType::Value:
+					CHECK(chunk.kind == expected(WASM::Managed::ChunkKind::Values));
+					break;
 				default:
 					CHECK(chunk.kind == WASM::Managed::ChunkKind::RawSection);
 					break;

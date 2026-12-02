@@ -713,7 +713,7 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | 7 | `CCAN` | 8 `canon` | typed `Canon` table |
 | 5 | `CIMP` | 10 `import` | typed `ImportDecl` table |
 | 6 | `CEXP` | 11 `export` | typed `ComponentExport` table |
-| — | `CVAL` | 12 `value` | raw; same |
+| 8 | `CVAL` | 12 `value` | typed `ValueDecl` table |
 
 **The typed envelope.** Every typed payload is the same four parts:
 
@@ -751,6 +751,7 @@ than a silent cast.
 | `CIMP` | `NameAttributes`, `ExternType` |
 | `CEXP` | `NameAttributes`, `SortIdx`, `u8 hasType`, then `ExternType` when it is 1 |
 | `CCAN` | `u8 kind`, seven `u32` indices (`coreFunc`, `func`, `type`, `coreType`, `table`, `memory`, `context`), the context `ValueType` (`u8 opcode`, `i32 heap`, `u8 exact`, `u8 shared`), `u32 optCount` with a `u8 kind` + `u32 index` per option, `u32 resultCount` with a `ComponentValueType` per result, then two optional `u8` flags (`async`, `shared`, each `u8 present` + `u8 value`) |
+| `CVAL` | `ComponentValueType`, `u32 length`, then `length` bytes of encoded initialiser, kept verbatim |
 
 **What the typed form adds to §10.4's refusal order,** between the per-chunk
 checksum and the decode:
@@ -763,6 +764,13 @@ checksum and the decode:
 4. A row table that does not end exactly at the chunk's end is refused: the
    count is the schema, and trailing bytes mean the count lied.
 5. A kind byte, a sort byte or a section id outside its enum is refused by name.
+
+**Two kinds are implemented but unproven.** No corpus fixture has a `start` or a
+`value` section, so `CSTA` and `CVAL` share their refusal paths and their envelope
+with the exercised kinds but have never carried a corpus record end to end. The
+tests say so (`[managed-container]` asserts the rule for them if a fixture ever
+gains one); the note says so here rather than letting a green suite imply more
+than it measured.
 
 **One section per kind, on the encode side.** A typed chunk carries no per-section
 count, so the writer types a section only when the component holds exactly one of
@@ -913,13 +921,13 @@ note under owner `WASMJIT` with a 48-byte descriptor. That is the tooling half o
 round trip, the determinism, the re-encode without the source artifact and five
 refusals.
 
-What it is **not** yet, stated so the stage boundary is visible: seven of the
+What it is **not** yet, stated so the stage boundary is visible: eight of the
 thirteen component section kinds are typed (§10.6 — `CCIN`, `CINS`, `CALI`,
-`CSTA`, `CCAN`, `CIMP`, `CEXP`), and the other six still carry their section body, so for
+`CSTA`, `CCAN`, `CIMP`, `CEXP`, `CVAL`), and the other five still carry their section body, so for
 those the canonical LEB encoding is inside — W1's weakness, moved from the file to
 the section. The remaining order is fixed by the dependency, not by taste:
-`CVAL` is next (a `ValueType` and an encoded payload), then `CTYP` and the
-declaration grammar it needs, then `CMOD`/`CREC`,
+`CTYP` is next — it needs the declaration grammar, which is the only remaining
+non-mechanical part — then `CMOD`/`CREC`,
 whose parser scratch `releaseParserAst()` clears and which therefore need the
 registry path of `MWA4`, and `CSUB` last.
 The typed tables are also not yet *editable* in the sense `MWA-5` needs: a layout
@@ -1164,7 +1172,7 @@ the branch added, so the two are not confused:
 | Command | Result |
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
-| `./Test/WasmJit '[managed-container]'` | **267 assertions in 7 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
+| `./Test/WasmJit '[managed-container]'` | **274 assertions in 7 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
 | `./Test/WasmJit` | **23,685 assertions in 910 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
