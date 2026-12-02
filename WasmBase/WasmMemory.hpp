@@ -140,11 +140,11 @@ private:
 	size_t reservedBytes; //!< Size of the reservation, in bytes.
 	mutable std::mutex mutex; //!< Serialises growth against concurrent access.
 	//! Reserves `bytes` of address space for the memory.
-	bool platformReservedMemory(size_t bytes);
+	bool reserveMemory(size_t bytes);
 	//! Commits the first `newBytes` of the reservation.
-	bool platformCommitMemory(size_t newBytes);
+	bool commitMemory(size_t newBytes);
 	//! Releases the reservation.
-	void platformDealloc();
+	void releaseMemory();
 public:
 	explicit SharedLinearMemory(uint64_t initialPages, uint64_t maxPages, bool is64 = false,
 			uint64_t pageSize = 0x10000); //!< Page size in bytes (`0x10000` unless overridden).
@@ -177,11 +177,11 @@ private:
 	void*  reservedRegion;
 	size_t reservedBytes; //!< Size of the reservation, in bytes.
 	//! Reserves `bytes` of address space for the memory.
-	bool platformReservedMemory(size_t bytes);
+	bool reserveMemory(size_t bytes);
 	//! Commits the first `newBytes` of the reservation.
-	bool platformCommitMemory(size_t newBytes);
+	bool commitMemory(size_t newBytes);
 	//! Releases the reservation.
-	void platformDealloc();
+	void releaseMemory();
 public:
 	//! \brief Reserves `maxPages * pageSize` and commits the initial pages.
 	//! \throws std::invalid_argument when the memory declares no maximum.

@@ -2,14 +2,15 @@
 
 *The second copy, seen from WasmJit's side*
 
-Status: audit performed **2026-12-02** on `837fe22` (revision 2 — 2026-12-02). It
+Status: audit performed **2026-12-02** on `837fe22` (revision 3 — 2026-12-02). It
 applies `extern/MhLib/docs/REUSE.md` §1–§4 to every
 WasmJit module — `WasmBase/`, the three backends, `WasmStub/`, `Test/` and
 `Tools/` — and records what the two foundation modules already answer, what this
 tree answered a second time, and where the second copy was a deliberate
-exception. Revision 1 was the audit; **revision 2 is the fix pass**: §4 keeps the
-finding at the site it was found, and each finding says what replaced it. §7 is
-the change log and names the one finding still open.
+exception. Revision 1 was the audit; **revisions 2 and 3 are the fix passes**
+(the nine findings, in two batches: the substitutions first, then the shared
+anonymous-memory owner). §4 keeps the finding at the site it was found and says
+what replaced it; §7 is the change log.
 
 Audience: anyone adding a container, a conversion, a byte source or a lookup to
 WasmJit, and every reviewer of a diff that does. Read §3 before writing one and
@@ -24,7 +25,7 @@ WasmJit, and every reviewer of a diff that does. Read §3 before writing one and
 | §4 | What did not follow the rule — `RU-1`…`RU-9`, as found on `837fe22` |
 | §5 | Which second copies are deliberate, and what keeps them honest |
 | §6 | What was searched and found *empty*, so it need not be searched again |
-| §7 | What was fixed, and the one finding still open (`RU-4`) |
+| §7 | What was fixed |
 | §8 | What this audit does not do |
 | §9 | References |
 
@@ -46,7 +47,7 @@ per-header table `REUSE.md` §4 asks for; §5 names the headers that owe one.
 
 | Module | Files | Lines |
 |---|---|---|
-| `WasmBase/` | 115 | 60,327 |
+| `WasmBase/` | 117 | 60,522 |
 | `LibJit/` | 11 | 13,909 |
 | `Sljit/` | 8 | 14,716 |
 | `Asmjit/` | 8 | 14,248 |
@@ -250,11 +251,16 @@ and it is POSIX-only by construction. That is a narrowed contract
 (`REUSE.md` §3 case 3), not a fourth copy — but it should call the same
 helper's reserve/release half.
 
-**Open.** This is the one finding the fix pass did not take: the three mappings
-have different lifetimes (GC regions outlive an instance, linear memory commits
-and decommits, a continuation stack is thread-affine and `ucontext`-owned), so
-unifying them is a redesign rather than a substitution. §7 records it as the
-remaining row.
+**Fixed.** The owner is `WasmAnonymousMemory.{hpp,cpp}` — `reserveAnonymous`,
+`commitAnonymous`, `guardAnonymous`, `discardAnonymous`, `releaseAnonymous`,
+`mapAnonymous` (with a `Stack` kind for the `MAP_STACK` hint) and
+`anonymousPageSize`. `WasmGcHeap.cpp`, both linear-memory classes in
+`WasmMemory.cpp` and `AWorker::prepareStack` call it; the two linear-memory
+copies were byte-identical, so the real count was **five** local
+implementations, not three. One platform vocabulary remains
+(`WASM_ANON_WINDOWS` inside the new `.cpp` only), and `madvise` moved there
+with `discardHint`. The header is internal and its symbols are hidden, so the
+link-visible ABI does not move.
 
 ### 4.5 `RU-5` — the same scope guard twice in one header
 
@@ -466,16 +472,16 @@ that MhLib should not own it.
 
 ## 7. What was fixed
 
-**Snapshot (2026-12-02, working tree on `837fe22`):** eight of the nine findings
-were fixed in one pass and the whole suite was run afterwards — **23,386
-assertions in 903 test cases, all passing** (`./Test/WasmJit`, release build; the
-component corpus re-ran its 516 accepted artifacts with 0 disagreements, and the
-bindings suite compiled and ran every generated adapter it writes). The assertion
-count is 519 below the audit baseline because the `REQUIRE(stream)` line each
-migrated file reader carried is now the reader's own exception — same failure,
-one assertion instead of one per call. The change touched `WasmBase/`, `Sljit/`,
-`Test/` and `Tools/Bindings`; no public function
-signature moved. Two class layouts did: `ModuleCallCache::byName_` and
+**Snapshot (2026-12-02, working tree on `837fe22`):** all nine findings were
+fixed, and the whole suite was run after each batch — **23,388 assertions in 903
+test cases, all passing** (`./Test/WasmJit`, release build; the component corpus
+re-ran its 516 accepted artifacts with 0 disagreements, the memory-provider and
+continuation tests ran their reserve/commit/discard/guard paths, and the bindings
+suite compiled and ran every generated adapter it writes). The assertion count
+sits 517 below the audit baseline (23,905): the migrated file readers carry one
+assertion instead of one per call, and the tier test now counts one more header.
+The change touched `WasmBase/`, `Sljit/`, `Test/` and `Tools/Bindings`; no public
+function signature moved. Two class layouts did: `ModuleCallCache::byName_` and
 `ComponentCallCache::byName_` are `UnorderedStrMap` now, so `sizeof` changed —
 that is `RU-2`'s ABI bump, taken deliberately because nothing embeds this tree
 yet.
@@ -490,14 +496,15 @@ yet.
 | `RU-6` | `setCapacity` reserves (and frees at 0); the case-4 argument moved into the header | `WasmDiagnostics.{hpp,cpp}` | `[diagnostics]`, full suite |
 | `RU-7` | `\section wasm_f16_reuse` names the canonical-NaN, `f64` and SIMD differences | `wasm_f16.hpp` | `[headerdoc]` |
 | `RU-8` | `\section wasm_byte_order_reuse`, and `nativeByteOrder()` answers from `Elv::Util::Endian::Native` | `WasmByteOrder.hpp` | `[byteorder]` |
-| `RU-4` | **open** — one anonymous-mapping helper (`reserve` / `commit` / `guard` / `release`) to replace the three local ones | new, `WasmBase/` | not attempted |
+| `RU-4` | one anonymous-memory owner (`reserve` / `commit` / `guard` / `discard` / `release` / `map`, with a `Stack` kind); the five local copies call it | new `WasmAnonymousMemory.{hpp,cpp}`, `WasmGcHeap.cpp`, `WasmMemory.{hpp,cpp}`, `WasmContinuation.cpp` | `[mem-provider]`, `[gc]`, `continuation*` |
 
-`RU-4` is the only row left, and it is left on purpose: the three mappings have
-different lifetimes (a GC region outlives the instance, a linear-memory region
-commits and decommits, a continuation stack is thread-affine and owned by a
-`ucontext`), so unifying them is a redesign of the memory providers rather than
-a substitution. It stays a *new owner needed* finding until that redesign is
-scheduled.
+`RU-4` was the one row the substitution pass left, because the three mappings
+looked like different contracts. They are different **lifetimes**, not different
+primitives: the shared owner keeps one set of platform calls and lets each
+caller choose reserve-then-commit (linear memory), commit-whole (GC region) or
+map-with-guard (continuation stack). Reading the two linear-memory classes side
+by side is what settled it — they were byte-identical, which is the duplicate
+`REUSE.md` §5.1 is about.
 
 ## 8. What this audit does not do
 
@@ -535,6 +542,9 @@ scheduled.
   carry the `\section ..._reuse` tables.
 - [`Test/helper.hpp`](../Test/helper.hpp) — the harness's one file reader and
   writer, `RU-9`'s landing site.
+- [`WasmAnonymousMemory.hpp`](../WasmBase/WasmAnonymousMemory.hpp) — the core's
+  one anonymous virtual-memory owner, `RU-4`'s landing site (internal tier,
+  hidden symbols).
 - [`WasmBackendRegistry.cpp`](../WasmBase/WasmBackendRegistry.cpp) — the
   documented loader exception (§5.1), the model for the rest.
 - [`LAYERING.md`](LAYERING.md) and [`API_ABI_STABILITY.md`](API_ABI_STABILITY.md) —

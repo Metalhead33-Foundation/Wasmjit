@@ -1,20 +1,11 @@
 #include "WasmMemory.hpp"
+#include "WasmAnonymousMemory.hpp"
 #include "WasmVMContext.hpp"
 #include "WasmTrap.hpp"
 #include <cstring>
 #include <stdexcept>
 #include <limits>
 #include <algorithm>
-
-#if defined(_WIN32) || defined(_WIN64)
-#define PLATFORM_WINDOWS 1
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#else
-#define PLATFORM_POSIX 1
-#include <sys/mman.h>
-#include <unistd.h>
-#endif
 
 namespace WASM {
 
@@ -152,57 +143,39 @@ bool PrivateLinearMemory::growMemory(uint64_t deltaPages)
 
 // ── Shared Linear Memory Implementation ──
 
-bool SharedLinearMemory::platformReservedMemory(size_t bytes)
+bool SharedLinearMemory::reserveMemory(size_t bytes)
 {
+	// The reservation is the core's one anonymous-memory owner: no access, no
+	// resident memory, and a base pointer that never moves (WasmAnonymousMemory.hpp;
+	// extern/MhLib/docs/REUSE.md §3 case 3).
 	reservedBytes = bytes;
-
-#if defined(PLATFORM_WINDOWS)
-	reservedRegion = VirtualAlloc(NULL, bytes, MEM_RESERVE, PAGE_NOACCESS);
-#elif defined(PLATFORM_POSIX)
-	reservedRegion = mmap(NULL, bytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (reservedRegion == MAP_FAILED) {
-		reservedRegion = nullptr;
-	}
-#endif
+	reservedRegion = reserveAnonymous(bytes);
 	return reservedRegion != nullptr;
 }
 
-void SharedLinearMemory::platformDealloc()
+void SharedLinearMemory::releaseMemory()
 {
 	if (!reservedRegion) return;
-
-#if defined(PLATFORM_WINDOWS)
-	VirtualFree(reservedRegion, 0, MEM_RELEASE);
-#elif defined(PLATFORM_POSIX)
-	munmap(reservedRegion, reservedBytes);
-#endif
-
+	releaseAnonymous(reservedRegion, reservedBytes);
 	reservedRegion = nullptr;
 	reservedBytes = 0;
 }
 
-bool SharedLinearMemory::platformCommitMemory(size_t newBytes)
+bool SharedLinearMemory::commitMemory(size_t newBytes)
 {
-	if (!reservedRegion || newBytes > reservedBytes || newBytes <= memory.memorySize) {
-		return false;
-	}
+if (!reservedRegion || newBytes > reservedBytes || newBytes <= memory.memorySize)
+return false;
 
-	size_t delta = newBytes - static_cast<size_t>(memory.memorySize);
-	uint8_t* commitStart = static_cast<uint8_t*>(reservedRegion) + memory.memorySize;
+const size_t delta = newBytes - static_cast<size_t>(memory.memorySize);
+// The pages were reserved with no access, so the commit is a permission
+// change; the host hands back zero-filled pages, exactly as for a fresh
+// mapping (WasmAnonymousMemory.hpp).
+if (!commitAnonymous(static_cast<uint8_t*>(reservedRegion) + memory.memorySize,
+	delta))
+	return false;
 
-#if defined(PLATFORM_WINDOWS)
-	if (VirtualAlloc(commitStart, delta, MEM_COMMIT, PAGE_READWRITE) == NULL) {
-		return false;
-	}
-#elif defined(PLATFORM_POSIX)
-	// Safely update permissions over reserved PROT_NONE region
-	if (mprotect(commitStart, delta, PROT_READ | PROT_WRITE) == -1) {
-		return false;
-	}
-#endif
-
-	memory.memorySize = newBytes;
-	return true;
+memory.memorySize = newBytes;
+return true;
 }
 
 SharedLinearMemory::SharedLinearMemory(uint64_t initialPages, uint64_t maxPages, bool is64,
@@ -227,7 +200,7 @@ SharedLinearMemory::SharedLinearMemory(uint64_t initialPages, uint64_t maxPages,
 	memory.memoryMax = capBytes;
 
 	// 2. Reserve Address Space
-	if (!platformReservedMemory(static_cast<size_t>(capBytes))) {
+	if (!reserveMemory(static_cast<size_t>(capBytes))) {
 		throw std::bad_alloc();
 	}
 
@@ -236,8 +209,8 @@ SharedLinearMemory::SharedLinearMemory(uint64_t initialPages, uint64_t maxPages,
 	// 3. Perform Initial Commit
 	const uint64_t initialBytes = initialPages * pageSize;
 	if (initialBytes > 0) {
-		if (!platformCommitMemory(static_cast<size_t>(initialBytes))) {
-			platformDealloc();
+		if (!commitMemory(static_cast<size_t>(initialBytes))) {
+			releaseMemory();
 			throw std::bad_alloc();
 		}
 	}
@@ -245,7 +218,7 @@ SharedLinearMemory::SharedLinearMemory(uint64_t initialPages, uint64_t maxPages,
 
 SharedLinearMemory::~SharedLinearMemory()
 {
-	platformDealloc();
+	releaseMemory();
 }
 
 bool SharedLinearMemory::growMemory(uint64_t deltaPages)
@@ -264,26 +237,21 @@ bool SharedLinearMemory::growMemory(uint64_t deltaPages)
 	if (newSize > reservedBytes || newSize > memory.memoryMax) return false;
 	if (newSize > std::numeric_limits<size_t>::max()) return false;
 
-	return platformCommitMemory(static_cast<size_t>(newSize));
+	return commitMemory(static_cast<size_t>(newSize));
 }
 
 bool SharedLinearMemory::discardHint(uint64_t offset, uint64_t bytes) const
 {
-	// The reserved-region backing can return pages to the OS while keeping the
-	// address space valid: POSIX `madvise(MADV_DONTNEED)` makes subsequent reads
-	// zero-filled. On other hosts the caller's memset is the specified fallback.
-#if defined(PLATFORM_POSIX)
+// The reservation can return pages to the OS while keeping the address
+// space valid: `discardAnonymous` is `madvise(MADV_DONTNEED)` on POSIX and
+// reports false where the host has no equivalent, in which case the
+// caller's zero-fill is the specified fallback.
 	if (!reservedRegion || bytes == 0)
 		return false;
 	if (offset > memory.memorySize || bytes > memory.memorySize - offset)
 		return false;
-	void* start = static_cast<uint8_t*>(reservedRegion) + offset;
-	return ::madvise(start, static_cast<size_t>(bytes), MADV_DONTNEED) == 0;
-#else
-	(void)offset;
-	(void)bytes;
-	return false;
-#endif
+	return discardAnonymous(static_cast<uint8_t*>(reservedRegion) + offset,
+			static_cast<size_t>(bytes));
 }
 
 // ── Reserved (non-shared) Linear Memory Implementation ──
@@ -314,75 +282,56 @@ ReservedLinearMemory::ReservedLinearMemory(uint64_t initialPages, uint64_t maxPa
 		return;
 	}
 
-	if (!platformReservedMemory(reservedBytes)) {
+	if (!reserveMemory(reservedBytes)) {
 		throw std::bad_alloc();
 	}
 	memory.memoryBase = static_cast<uint8_t*>(reservedRegion);
 	memory.memorySize = 0;
 
-	if (initialBytes > 0 && !platformCommitMemory(static_cast<size_t>(initialBytes))) {
-		platformDealloc();
+	if (initialBytes > 0 && !commitMemory(static_cast<size_t>(initialBytes))) {
+		releaseMemory();
 		throw std::bad_alloc();
 	}
 }
 
 ReservedLinearMemory::~ReservedLinearMemory()
 {
-	platformDealloc();
+	releaseMemory();
 }
 
-bool ReservedLinearMemory::platformReservedMemory(size_t bytes)
+bool ReservedLinearMemory::reserveMemory(size_t bytes)
 {
+	// The reservation is the core's one anonymous-memory owner: no access, no
+	// resident memory, and a base pointer that never moves (WasmAnonymousMemory.hpp;
+	// extern/MhLib/docs/REUSE.md §3 case 3).
 	reservedBytes = bytes;
-
-#if defined(PLATFORM_WINDOWS)
-	reservedRegion = VirtualAlloc(NULL, bytes, MEM_RESERVE, PAGE_NOACCESS);
-#elif defined(PLATFORM_POSIX)
-	reservedRegion = mmap(NULL, bytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	if (reservedRegion == MAP_FAILED) {
-		reservedRegion = nullptr;
-	}
-#endif
+	reservedRegion = reserveAnonymous(bytes);
 	return reservedRegion != nullptr;
 }
 
-void ReservedLinearMemory::platformDealloc()
+void ReservedLinearMemory::releaseMemory()
 {
 	if (!reservedRegion) return;
-
-#if defined(PLATFORM_WINDOWS)
-	VirtualFree(reservedRegion, 0, MEM_RELEASE);
-#elif defined(PLATFORM_POSIX)
-	munmap(reservedRegion, reservedBytes);
-#endif
-
+	releaseAnonymous(reservedRegion, reservedBytes);
 	reservedRegion = nullptr;
 	reservedBytes = 0;
 }
 
-bool ReservedLinearMemory::platformCommitMemory(size_t newBytes)
+bool ReservedLinearMemory::commitMemory(size_t newBytes)
 {
-	if (!reservedRegion || newBytes > reservedBytes || newBytes <= memory.memorySize) {
-		return false;
-	}
+if (!reservedRegion || newBytes > reservedBytes || newBytes <= memory.memorySize)
+return false;
 
-	size_t delta = newBytes - static_cast<size_t>(memory.memorySize);
-	uint8_t* commitStart = static_cast<uint8_t*>(reservedRegion) + memory.memorySize;
+const size_t delta = newBytes - static_cast<size_t>(memory.memorySize);
+// The pages were reserved with no access, so the commit is a permission
+// change; the host hands back zero-filled pages, exactly as for a fresh
+// mapping (WasmAnonymousMemory.hpp).
+if (!commitAnonymous(static_cast<uint8_t*>(reservedRegion) + memory.memorySize,
+	delta))
+	return false;
 
-#if defined(PLATFORM_WINDOWS)
-	if (VirtualAlloc(commitStart, delta, MEM_COMMIT, PAGE_READWRITE) == NULL) {
-		return false;
-	}
-#elif defined(PLATFORM_POSIX)
-	// The pages were reserved PROT_NONE, so the commit is a permission change;
-	// the kernel hands back zero-filled pages, exactly as for a fresh mapping.
-	if (mprotect(commitStart, delta, PROT_READ | PROT_WRITE) == -1) {
-		return false;
-	}
-#endif
-
-	memory.memorySize = newBytes;
-	return true;
+memory.memorySize = newBytes;
+return true;
 }
 
 bool ReservedLinearMemory::growMemory(uint64_t deltaPages)
@@ -399,26 +348,21 @@ bool ReservedLinearMemory::growMemory(uint64_t deltaPages)
 	if (newSize > memory.memoryMax || newSize > reservedBytes) return false;
 	if (newSize > std::numeric_limits<size_t>::max()) return false;
 
-	return platformCommitMemory(static_cast<size_t>(newSize));
+	return commitMemory(static_cast<size_t>(newSize));
 }
 
 bool ReservedLinearMemory::discardHint(uint64_t offset, uint64_t bytes) const
 {
-	// Same mechanism as the shared provider: the address space stays valid and
-	// `madvise(MADV_DONTNEED)` makes subsequent reads zero-filled. Other hosts
-	// take the caller's zero-fill.
-#if defined(PLATFORM_POSIX)
+// The reservation can return pages to the OS while keeping the address
+// space valid: `discardAnonymous` is `madvise(MADV_DONTNEED)` on POSIX and
+// reports false where the host has no equivalent, in which case the
+// caller's zero-fill is the specified fallback.
 	if (!reservedRegion || bytes == 0)
 		return false;
 	if (offset > memory.memorySize || bytes > memory.memorySize - offset)
 		return false;
-	void* start = static_cast<uint8_t*>(reservedRegion) + offset;
-	return ::madvise(start, static_cast<size_t>(bytes), MADV_DONTNEED) == 0;
-#else
-	(void)offset;
-	(void)bytes;
-	return false;
-#endif
+	return discardAnonymous(static_cast<uint8_t*>(reservedRegion) + offset,
+			static_cast<size_t>(bytes));
 }
 
 }

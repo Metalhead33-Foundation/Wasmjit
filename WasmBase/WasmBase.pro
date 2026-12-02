@@ -43,6 +43,7 @@ DEFINES += HWY_SHARED_DEFINE
 SOURCES += \
         WasmArtifact.cpp \
         WasmAgent.cpp \
+        WasmAnonymousMemory.cpp \
         WasmBackendRegistry.cpp \
         WasmCompilationPolicy.cpp \
         WasmConfiguration.cpp \
@@ -88,6 +89,7 @@ SOURCES += \
 
 HEADERS += \
     WasmAgent.hpp \
+    WasmAnonymousMemory.hpp \
     WasmBackendAbi.hpp \
     WasmByteOrder.hpp \
     WasmBackendRegistry.hpp \
@@ -165,6 +167,7 @@ isEmpty(PREFIX): PREFIX = /usr/local
 # §6.1.1), so the tier lists stay the single source of truth.
 WASMJIT_INTERNAL_HEADERS = \
     $$PWD/WasmSection.hpp \
+    $$PWD/WasmAnonymousMemory.hpp \
     $$PWD/WasmLegacyEh.hpp \
     $$PWD/WasmTypeStore.hpp \
     $$PWD/WasmCanonicalType.hpp \

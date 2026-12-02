@@ -1,55 +1,18 @@
 #include "WasmGcHeap.hpp"
+#include "WasmAnonymousMemory.hpp"
 #include "WasmStore.hpp"
 #include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cstring>
 #include <new>
 
-#if defined(_WIN32) || defined(_WIN64)
-#define GCHEAP_PLATFORM_WINDOWS 1
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#else
-#define GCHEAP_PLATFORM_POSIX 1
-#include <sys/mman.h>
-#endif
-
 namespace WASM {
-
-namespace {
-
-// Backing store for one region. Anonymous mmap is deliberately used instead of
-// malloc/calloc: it is zero-initialised, page-aligned (so every 16-byte block in
-// a region is 16-aligned), and keeps the libc allocator out of the wasm
-// allocation path entirely (docs/SAFETY.md §2.3, docs/proposals/GC.md GC-2).
-void* platformMap(size_t bytes)
-{
-#if defined(GCHEAP_PLATFORM_WINDOWS)
-	return VirtualAlloc(nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-#else
-	void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE,
-				   MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-	return p == MAP_FAILED ? nullptr : p;
-#endif
-}
-
-void platformUnmap(void* p, size_t bytes)
-{
-#if defined(GCHEAP_PLATFORM_WINDOWS)
-	(void)bytes;
-	VirtualFree(p, 0, MEM_RELEASE);
-#else
-	munmap(p, bytes);
-#endif
-}
-
-} // namespace
 
 GcHeap::~GcHeap()
 {
 	for (Region* r : regions) {
 		if (r->base != nullptr)
-			platformUnmap(r->base, r->capacity);
+			releaseAnonymous(r->base, r->capacity);
 		delete r;
 	}
 	regions.clear();
@@ -86,7 +49,11 @@ GcHeap::Region* GcHeap::createRegion(RegionSet& set, size_t blockSize, size_t ca
 	if (!owner_.reserveBytes(capacity, MemoryCategory::GcHeap))
 		return nullptr;
 
-	void* mem = platformMap(capacity);
+	// Anonymous backing is deliberately not malloc/calloc: it is zero-initialised,
+	// page-aligned (so every 16-byte block in a region is 16-aligned), and keeps
+	// the libc allocator out of the wasm allocation path entirely (docs/SAFETY.md
+	// §2.3, docs/proposals/GC.md GC-2).
+	void* mem = mapAnonymous(capacity);
 	if (mem == nullptr) {
 		owner_.releaseBytes(capacity, MemoryCategory::GcHeap);
 		return nullptr;
@@ -142,7 +109,7 @@ void GcHeap::releaseRegion(Region* r)
 
 	reservedBytes -= r->capacity;
 	if (r->base != nullptr)
-		platformUnmap(r->base, r->capacity);
+		releaseAnonymous(r->base, r->capacity);
 	delete r;
 }
 

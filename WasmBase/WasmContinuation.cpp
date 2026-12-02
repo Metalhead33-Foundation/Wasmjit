@@ -7,6 +7,7 @@
 #include "WasmTrap.hpp"
 #include "WasmValue.hpp"
 #include "WasmModuleInstance.hpp"
+#include "WasmAnonymousMemory.hpp"
 #include "WasmBackendAbi.hpp"
 #include "WasmType.hpp"
 
@@ -27,8 +28,6 @@
 #include <unordered_set>
 #include <utility>
 #include <ucontext.h>
-#include <sys/mman.h>
-#include <unistd.h>
 
 // Optional AddressSanitizer fiber annotations. These are weak so a normal
 // build links without libasan; when present, A's stack switch updates ASAN's
@@ -983,7 +982,7 @@ AWorker::~AWorker()
 	if (contextReady && (state == WorkerState::Suspended || state == WorkerState::Running))
 		safeToFree = cancelSuspended();
 	if (mapping != nullptr && safeToFree) {
-		munmap(mapping, mappingBytes);
+		releaseAnonymous(mapping, mappingBytes);
 		mapping = nullptr;
 		if (stackReserved && store_ != nullptr)
 			store_->releaseBytes(mappingBytes, MemoryCategory::ContinuationStack);
@@ -1000,32 +999,31 @@ AWorker::~AWorker()
 bool AWorker::prepareStack()
 {
 	const ContinuationBudget budget = resolvedBudget(store_);
-	const long rawPage = sysconf(_SC_PAGESIZE);
-	if (rawPage <= 0)
+	const std::size_t page = anonymousPageSize();
+	if (page == 0)
 		return false;
-	const std::size_t page = static_cast<std::size_t>(rawPage);
 	std::size_t usable = std::max<std::uint32_t>(budget.stackBytes, 64 * 1024);
 	usable = (usable + page - 1) & ~(page - 1);
 	const std::size_t total = usable + page;
 	if (store_ != nullptr && !store_->reserveBytes(total, MemoryCategory::ContinuationStack))
 		return false;
 
-	int flags = MAP_PRIVATE | MAP_ANONYMOUS;
-#ifdef MAP_STACK
-	flags |= MAP_STACK;
-#endif
-	void* mapped = mmap(nullptr, total, PROT_READ | PROT_WRITE, flags, -1, 0);
-	if (mapped == MAP_FAILED) {
+	// One mapping, then its first page becomes the guard: the stack grows down
+	// into it, and a frame that runs past `stackBase` faults instead of walking
+	// into unrelated memory. `Stack` adds the kernel's `MAP_STACK` hint where the
+	// host defines it (WasmAnonymousMemory.hpp).
+	void* mapped = mapAnonymous(total, AnonymousMemoryKind::Stack);
+	if (mapped == nullptr) {
 		if (store_ != nullptr) store_->releaseBytes(total, MemoryCategory::ContinuationStack);
 		return false;
 	}
-	if (mprotect(mapped, page, PROT_NONE) != 0) {
-		munmap(mapped, total);
+	if (!guardAnonymous(mapped, page)) {
+		releaseAnonymous(mapped, total);
 		if (store_ != nullptr) store_->releaseBytes(total, MemoryCategory::ContinuationStack);
 		return false;
 	}
 	if (getcontext(&context) != 0) {
-		munmap(mapped, total);
+		releaseAnonymous(mapped, total);
 		if (store_ != nullptr) store_->releaseBytes(total, MemoryCategory::ContinuationStack);
 		return false;
 	}
