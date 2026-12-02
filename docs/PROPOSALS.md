@@ -124,8 +124,8 @@ gaps → where we deliberately deviate → plan → test survey → references.
 
 ## 4. What the folder holds today
 
-**Snapshot (2026-11-18, working tree on `dcec0a7`):** `docs/proposals/` holds **forty-two**
-notes — 43 `.md` files, one of which is `index.md`, which is navigation rather
+**Snapshot (2026-12-02, working tree on `2254972`):** `docs/proposals/` holds **forty-three**
+notes — 44 `.md` files, one of which is `index.md`, which is navigation rather
 than a note (it is what nests them in the generated site, and it is the one file
 exempt from the shape check below). Every note carries the §2.1 front matter and
 the nine slots of §2.2 in order (or the grouped variant of §3) with the references
@@ -155,6 +155,7 @@ throughout; the prefixes actually in the tree are:
 | `INSTRUMENT_TRACING.md` | `IT<n>` | `ITD<n>` | `IT-<n>` |
 | `JS_INTEGRATION.md` | `JS<n>` | `JSD<n>` | `JS-<n>` |
 | `LEGACY_EXCEPTIONS.md` | `LE<n>` | `LED<n>` | `LE-<n>` |
+| `MANAGED_WEBASSEMBLY.md` | `MWA<n>` | `MWAD<n>` | `MWA-<n>` |
 | `MEMORY64.md` | `M<n>` | `M64D<n>` | `M64-<n>` |
 | `MEMORY_CONTROL.md` | `MC<n>` | `MCD<n>` | `MC-<n>` |
 | `MEMORY_PROVIDER.md` | `MP<n>` | `MPD<n>` | `MP-<n>` |
@@ -225,7 +226,7 @@ Guardrails (things that must stay true):
 | Milestone | Work | Closes | Done when |
 |---|---|---|---|
 | **PM-0 — Re-cut this document** | ✅ Rewrite `PROPOSALS.md` into the §2 shape: front matter, §1 map, §2–§9, IDs. | PG1, PG2, PG3, PG4 | Done: this file's §1 map matches its own §2–§9, and §4/§8 match the folder. |
-| **PM-1 — Record the aliases** | ✅ List the sanctioned heading and section-count variants in §3/§6/§8. | PG5, PG6, PG7 | Done: §8 classifies every note (all forty-two). |
+| **PM-1 — Record the aliases** | ✅ List the sanctioned heading and section-count variants in §3/§6/§8. | PG5, PG6, PG7 | Done: §8 classifies every note (all forty-three). |
 | **PM-2 — Keep the survey current** | Update §4's prefix table and §8's matrix whenever a note is added or a section appears. | PG5, PG9 | A new note appears in both tables in the same change that adds it. |
 | **PM-3 — Optional structural lint** | ✅ `Test/ProposalDocsTests.cpp` (`[docs]`) checks front matter, §1 map ↔ headings and References; documented in `TESTING.md`. The map-based rule admits every §3 exception without a hard-coded list. | PG8 | Done: `./Test/WasmJit '[docs]'` runs and passes. |
 | **PM-4 — Put References last, and keep it there** | ✅ Move every appendix/log/status section that trailed References to sit before it (eight proposals, `API_ABI_STABILITY.md`, `EMBEDDING_SURFACE.md`, `WRITING_A_BACKEND.md`), renumber the affected sections and their citations, and state the rule in §2.2/§2.3 and `DOCUMENTATION.md` §9. | PG10 | Done 2026-11-13: `[docs][references]` passes, and the rule is enforced rather than remembered. |
@@ -262,6 +263,7 @@ authoritative per-item status is each note's §7 plan.
 | `INSTRUMENT_TRACING.md` | 9 | canonical | none | — | conforms exactly |
 | `JS_INTEGRATION.md` | 9 | canonical | §2 "What the proposals demand"; §3 "What the proposals do not demand" | — | conforms (seven-proposal survey; external-boundary study; generic `HostBridge` shipped, no JS semantics) |
 | `LEGACY_EXCEPTIONS.md` | 10 | canonical + appendix | §3 "What it does not demand" | §9 "The six commissioned questions"; before §10 References | conforms (appendix; a compatibility study of a superseded proposal, not a proposal we implement) |
+| `MANAGED_WEBASSEMBLY.md` | 16 | canonical + appendix | §2 "What the format and its tool would have to demand"; §3 "What it does not demand" | §9 "Appendix A: prior art — ELF, PE and the managed-assembly precedent", §10 "Appendix B: the container, concretely — a draft layout", §11 "Appendix C: the serialisation surface — what round-trips and what does not", §12 "Appendix D: the three jobs, priced", §13 "Appendix E: the workflow, end to end", §14 "Appendix F: what the engine would still not know", §15 "Appendix G: the evidence log"; before §16 References | conforms (seven appendices; an engine-seam feasibility study of build-time tooling, not a feature proposal) |
 | `MEMORY64.md` | 9 | canonical | none | — | conforms exactly |
 | `MEMORY_CONTROL.md` | 9 | canonical | none | — | conforms exactly |
 | `MEMORY_PROVIDER.md` | 11 | canonical + appendix | §2 "What is demanded"; §3 "What is not demanded" | §9 "Appendix — the six commissioned questions", §10 "The runtime memory budget (revisions 3/4)"; before §11 References | conforms (appendix; an engine-seam study of a host-side limitation, not a specification proposal) |
@@ -284,15 +286,16 @@ authoritative per-item status is each note's §7 plan.
 | `TYPE_IMPORTS.md` | 9 | canonical | none | — | conforms exactly |
 | `TYPE_MODEL.md` | 9 | canonical | §2 "What a unified type store must guarantee"; §3 "What the type store is free to choose" | — | conforms exactly (internal design note) |
 
-Reading (re-checked 2026-11-18, working tree on `dcec0a7`): **twenty-nine** notes match §2 exactly; **two** reword §2/§3 and keep the nine slots
-(`SIMD.md`, `THREADS.md`); **ten** put a section before the references
+Reading (re-checked 2026-12-02, working tree on `2254972`): **twenty-nine** notes match §2 exactly; **two** reword §2/§3 and keep the nine slots
+(`SIMD.md`, `THREADS.md`); **eleven** put a section before the references
 (`COMPILER_POLICY.md`, `COMPONENT_MODEL.md`, `CONFIGURATION.md`, `GC.md`,
-`JS_INTEGRATION.md`, `LEGACY_EXCEPTIONS.md`, `MEMORY_PROVIDER.md`,
+`JS_INTEGRATION.md`, `LEGACY_EXCEPTIONS.md`, `MANAGED_WEBASSEMBLY.md`,
+`MEMORY_PROVIDER.md`,
 `SHARING_LINEAR_MEMORY.md`, `STACK_SWITCHING.md`, `SYNTHETIC_OBJECTS.md`), so
 their References is §10, §11 or §16 rather than §9 (the one unnumbered appendix,
 `SYNTHETIC_OBJECTS.md` Appendix A, keeps §9) — `JS_INTEGRATION.md`
 among them also surveys seven proposals; and **one** uses the grouped variant
-(`SMALL_PROPOSALS.md`). That is all forty-two notes. No note is missing a slot,
+(`SMALL_PROPOSALS.md`). That is all forty-three notes. No note is missing a slot,
 none is missing its front matter, and no note puts anything after its references.
 `TYPE_MODEL.md` conforms to the nine slots but is an internal type-store design
 note, not a WebAssembly feature proposal; `MEMORY_PROVIDER.md`,

@@ -212,6 +212,14 @@ BackendInstance loadBackendPluginFile(const std::string& path)
 	throw std::runtime_error("dynamic backend loading is not implemented on this platform"
 			" (docs/BACKEND_PLUGIN_ABI.md BP-3)");
 #else
+	// Reuse note (`extern/MhLib/docs/REUSE.md` §1): `Elv::Util::DynamicLibrary` is
+	// the tree's loader, and it is deliberately not used here. Its contract is
+	// RAII - the destructor calls `dlclose` - while rule 8 of
+	// docs/BACKEND_PLUGIN_ABI.md §6 requires a used plugin image to stay mapped for
+	// the life of the process, and the core-boundary probe below needs
+	// `dlsym(RTLD_DEFAULT, ...)`, which the wrapper does not expose. The lifetime
+	// and the lookup are the two differences, so this is a narrower contract
+	// (REUSE.md §3 cases 1 and 3), not a second loader.
 	void* handle = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
 	if (handle == nullptr) {
 		const char* reason = ::dlerror();

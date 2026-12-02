@@ -149,6 +149,7 @@ The engine consumes **binary** modules and components. It does not parse WAT,
 | `@name` / `@custom` / annotation grammar | The producer (`wasm-tools`) | `ANNOTATIONS.md` `ANN-0`, `ANND1`–`ANND5` |
 | WIT | A build-time format; the engine consumes the compiled binary component | `COMPONENT_MODEL.md` `CMD8` |
 | `comments.wast` and any text-format module | Skipped by design; dependent assertions should skip, not fail | `Test/WastScript.cpp` text-module path |
+| A bespoke on-disk container for modules or components (“Managed WebAssembly”) | A build-time tool; `Artifact::parse` keeps its two preamble kinds, and an unpacked `.wasm` stays a first-class input | `MANAGED_WEBASSEMBLY.md` `MWAD1`/`MWAD7` |
 
 A missing text parser is therefore **not** a gap, even when a spec script
 contains text-format modules. The correct result for such a script is a skip,

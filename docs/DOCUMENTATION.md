@@ -305,8 +305,8 @@ a flat tree is. The hierarchy is therefore built by four index pages:
 | Index page | Id | Children |
 |---|---|---|
 | [`index.md`](index.md) | `docs_index` | the 20 notes in `docs/` (every `.md` but `index.md`), plus the `proposals/`, `languages/` and `backends/` folders |
-| [`proposals/index.md`](proposals/index.md) | `proposals_index` | the 40 proposal notes |
-| [`languages/index.md`](languages/index.md) | `languages_index` | the 17 language notes (the `LF-1` set and the `LF-2` reports) |
+| [`proposals/index.md`](proposals/index.md) | `proposals_index` | the 43 proposal notes |
+| [`languages/index.md`](languages/index.md) | `languages_index` | the 24 language notes (the `LF-1` triage, the `LF-2` reports and the `LF-4` component arms) |
 | [`backends/index.md`](backends/index.md) | `backends_index` | the one frozen backend history note, plus the two backend pages |
 
 A note declares its own id on the title line, and its folder's index lists that
@@ -329,7 +329,7 @@ WasmJit            (README.md, the main page)
     ├── languages                        (docs/languages/index.md)
     │   └── Triage, Clustering, Charters, Evidence, LF-2 …   (24 study notes)
     └── proposals                        (docs/proposals/index.md)
-        └── GC, SIMD, THREADS, …         (42 notes)
+        └── GC, SIMD, THREADS, …         (43 notes)
 ```
 
 **Adding a note** takes three steps: create the file; append `{#doc_what_it_is}`

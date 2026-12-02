@@ -32,6 +32,7 @@ and the `[docs]` check fails ([`DOCUMENTATION.md`](../DOCUMENTATION.md) §9).
 | \subpage prop_instrument_tracing | Instruction tracing (`i32.itt`) |
 | \subpage prop_js_integration | The JavaScript-facing proposals and the engine seam |
 | \subpage prop_legacy_exceptions | Legacy (Phase-3) exception handling |
+| \subpage prop_managed_webassembly | Managed WebAssembly: a build-time container for partially preprocessed artifacts |
 | \subpage prop_memory64 | Memory64 |
 | \subpage prop_memory_control | Memory control: protection, mapping, virtual memory |
 | \subpage prop_memory_provider | The memory provider: a host-chosen allocation policy |
