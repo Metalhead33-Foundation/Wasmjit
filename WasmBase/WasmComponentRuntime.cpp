@@ -4,6 +4,9 @@
 #include "WasmRegistryImportResolver.hpp"
 #include "WasmStore.hpp"
 #include "WasmTrap.hpp"
+#include <Elvavena/Io/ElvDataStream.hpp>
+#include <Elvavena/Util/ElvMathUtil.hpp>
+#include <Euphemy/Io/EuphConstBufferDevice.hpp>
 #include <array>
 #include <atomic>
 #include <cstring>
@@ -345,7 +348,11 @@ std::string loadString(uint64_t address, uint64_t taggedCodeUnits,
 
 uint64_t alignUp(uint64_t value, uint64_t alignment)
 {
-	return alignment <= 1 ? value : (value + alignment - 1) / alignment * alignment;
+	// Forwarder, not a second spelling (`extern/MhLib/docs/REUSE.md` §7.1). The
+	// `alignment <= 1` guard is kept because a Canonical ABI layout may carry 0
+	// for "no alignment", which `div_ceil` cannot take.
+	return alignment <= 1 ? value
+						  : Elv::Util::div_ceil(value, alignment) * alignment;
 }
 
 //! Calls a frame-form `(VMContext*, void* frame)` core function.
@@ -1985,68 +1992,53 @@ void lowerCallback(ffi_cif*, void* result, void** args, void* userData)
 // The value grammar is length-delimited and type-directed (Binary.md). The
 // runtime uses it for the `value` section and for `start` arguments. Nested
 // lists/maps are bounded by both the input and a depth cap.
+//
+// The cursor is the shared device and the varints are the shared decoder
+// (`extern/MhLib/docs/REUSE.md` §7.1): an overlong or truncated encoding is
+// rejected by the same code every other reader in the tree uses.
 struct ValueReader {
-	const uint8_t* current = nullptr;
-	const uint8_t* end = nullptr;
+	Euph::Io::ConstBufferDevice device;
+
+	explicit ValueReader(std::span<const std::uint8_t> bytes)
+		: device(Euph::Io::ConstBufferDevice::span_cast(bytes))
+	{
+	}
 
 	bool take(uint8_t& out)
 	{
-		if (current >= end)
-			return false;
-		out = *current++;
-		return true;
+		return device.read(&out, 1, 1) == 1;
 	}
 	bool takeU32(uint32_t& out)
 	{
-		out = 0;
-		unsigned shift = 0;
-		while (current < end && shift < 35) {
-			const uint8_t byte = *current++;
-			out |= uint32_t(byte & 0x7F) << shift;
-			if ((byte & 0x80) == 0)
-				return true;
-			shift += 7;
-		}
-		return false;
+		return decode([&] { out = Elv::Io::readULEB128<uint32_t>(device); });
 	}
 	bool takeU64(uint64_t& out)
 	{
-		out = 0;
-		unsigned shift = 0;
-		while (current < end && shift < 70) {
-			const uint8_t byte = *current++;
-			out |= uint64_t(byte & 0x7F) << shift;
-			if ((byte & 0x80) == 0)
-				return true;
-			shift += 7;
-		}
-		return false;
+		return decode([&] { out = Elv::Io::readULEB128<uint64_t>(device); });
 	}
 	bool takeS64(int64_t& out)
 	{
-		uint64_t raw = 0;
-		unsigned shift = 0;
-		uint8_t byte = 0;
-		do {
-			if (current >= end || shift >= 70)
-				return false;
-			byte = *current++;
-			raw |= uint64_t(byte & 0x7F) << shift;
-			shift += 7;
-		} while ((byte & 0x80) != 0);
-		if (shift < 64 && (byte & 0x40) != 0)
-			raw |= ~uint64_t{0} << shift;
-		out = static_cast<int64_t>(raw);
-		return true;
+		return decode([&] { out = Elv::Io::readSLEB128<int64_t>(device); });
 	}
 	bool takeBytes(uint8_t* out, std::size_t size)
 	{
-		if (size > std::size_t(end - current))
+		return size == 0 || device.read(out, 1, size) == size;
+	}
+	bool atEnd()
+	{
+		return static_cast<std::size_t>(device.tell())
+				>= static_cast<std::size_t>(device.size());
+	}
+
+private:
+	template <typename Decode> bool decode(Decode&& decode)
+	{
+		try {
+			decode();
+			return true;
+		} catch (const std::exception&) {
 			return false;
-		if (size != 0)
-			std::memcpy(out, current, size);
-		current += size;
-		return true;
+		}
 	}
 };
 
@@ -2114,14 +2106,15 @@ void decodeComponentValue(const WASM::TypeStore& store,
 		}
 		case P::String: {
 			uint32_t length = 0;
-			if (!reader.takeU32(length)
-					|| length > std::size_t(reader.end - reader.current))
+			if (!reader.takeU32(length))
 				throw std::runtime_error(
 						"component runtime: truncated string value");
 			out.kind = K::String;
-			out.string.assign(reinterpret_cast<const char*>(reader.current),
-					length);
-			reader.current += length;
+			out.string.resize(length);
+			if (!reader.takeBytes(reinterpret_cast<uint8_t*>(out.string.data()),
+						length))
+				throw std::runtime_error(
+						"component runtime: truncated string value");
 			return;
 		}
 		default:
@@ -2456,12 +2449,12 @@ void ComponentRuntime::processValue(uint32_t index)
 		throw std::runtime_error(
 				"component runtime: component value index out of bounds");
 	const WASM::ValueDecl& value = component_.values[index];
-	ValueReader reader{value.encoded.data(),
-			value.encoded.data() + value.encoded.size()};
+	ValueReader reader{std::span<const std::uint8_t>(value.encoded.data(),
+			value.encoded.size())};
 	ComponentValue decoded;
 	decodeComponentValue(component_.store().types().store(),
 			resolveValueType(value.type), reader, decoded, 0);
-	if (reader.current != reader.end)
+	if (!reader.atEnd())
 		throw std::runtime_error(
 				"component runtime: component value has trailing bytes");
 	componentValues_.push_back(std::move(decoded));
@@ -2472,7 +2465,7 @@ std::optional<WASM::Callable> ComponentRuntime::CoreInstanceHandle::exportedFunc
 {
 	if (moduleInstance)
 		return moduleInstance->exportedFunction(name);
-	const auto it = inlineFunctions.find(std::string(name));
+	const auto it = inlineFunctions.find(name);
 	if (it == inlineFunctions.end())
 		return std::nullopt;
 	return it->second;
@@ -2483,7 +2476,7 @@ std::optional<WASM::LinearMemory*> ComponentRuntime::CoreInstanceHandle::exporte
 {
 	if (moduleInstance)
 		return moduleInstance->exportedMemory(name);
-	const auto it = inlineMemories.find(std::string(name));
+	const auto it = inlineMemories.find(name);
 	if (it == inlineMemories.end())
 		return std::nullopt;
 	return it->second;
@@ -2500,7 +2493,7 @@ std::optional<WASM::ImportedTable> ComponentRuntime::CoreInstanceHandle::exporte
 		// accessor; `ImportedTable::type` is optional for exactly that reason.
 		return WASM::ImportedTable{*table, std::nullopt, WASM::TypeId::kNone};
 	}
-	const auto it = inlineTables.find(std::string(name));
+	const auto it = inlineTables.find(name);
 	if (it == inlineTables.end())
 		return std::nullopt;
 	return it->second;
@@ -2516,7 +2509,7 @@ ComponentRuntime::CoreInstanceHandle::exportedGlobal(std::string_view name) cons
 			return std::nullopt;
 		return std::make_pair(*cell, *type);
 	}
-	const auto it = inlineGlobals.find(std::string(name));
+	const auto it = inlineGlobals.find(name);
 	if (it == inlineGlobals.end())
 		return std::nullopt;
 	return it->second;
@@ -2527,7 +2520,7 @@ std::optional<WASM::TagId> ComponentRuntime::CoreInstanceHandle::exportedTag(
 {
 	if (moduleInstance)
 		return moduleInstance->exportedTag(name);
-	const auto it = inlineTags.find(std::string(name));
+	const auto it = inlineTags.find(name);
 	if (it == inlineTags.end())
 		return std::nullopt;
 	return it->second;
@@ -2680,7 +2673,7 @@ ComponentInstanceValue ComponentRuntime::exportSnapshot() const
 std::optional<ComponentValue> ComponentRuntime::exportedValue(
 		std::string_view name) const
 {
-	const auto found = exportedValueIndices_.find(std::string(name));
+	const auto found = exportedValueIndices_.find(name);
 	if (found == exportedValueIndices_.end()
 			|| found->second >= componentValues_.size())
 		return std::nullopt;
@@ -2690,14 +2683,14 @@ std::optional<ComponentValue> ComponentRuntime::exportedValue(
 std::shared_ptr<ComponentRuntime::ComponentInstanceHandle>
 ComponentRuntime::exportedInstance(std::string_view name) const
 {
-	const auto found = exportedInstances_.find(std::string(name));
+	const auto found = exportedInstances_.find(name);
 	return found == exportedInstances_.end() ? nullptr : found->second;
 }
 
 std::optional<ComponentInstanceValue> ComponentRuntime::exportedInstanceValue(
 		std::string_view name) const
 {
-	const auto found = exportedInstances_.find(std::string(name));
+	const auto found = exportedInstances_.find(name);
 	if (found == exportedInstances_.end() || !found->second)
 		return std::nullopt;
 	return found->second->exports;
@@ -2706,7 +2699,7 @@ std::optional<ComponentInstanceValue> ComponentRuntime::exportedInstanceValue(
 std::optional<WASM::TypeId> ComponentRuntime::exportedType(
 		std::string_view name) const
 {
-	const auto found = exportedTypeIndices_.find(std::string(name));
+	const auto found = exportedTypeIndices_.find(name);
 	if (found == exportedTypeIndices_.end())
 		return std::nullopt;
 	return component_.typeId(found->second);
@@ -4472,7 +4465,7 @@ void ComponentRuntime::processStart(const WASM::Start& start)
 std::optional<ComponentFunction> ComponentRuntime::exportedFunction(
 		std::string_view name) const
 {
-	const auto found = exportedFuncs_.find(std::string(name));
+	const auto found = exportedFuncs_.find(name);
 	if (found == exportedFuncs_.end())
 		return std::nullopt;
 	return componentFuncs_[found->second];

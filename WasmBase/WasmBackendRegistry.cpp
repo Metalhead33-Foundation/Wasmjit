@@ -219,7 +219,9 @@ BackendInstance loadBackendPluginFile(const std::string& path)
 	// the life of the process, and the core-boundary probe below needs
 	// `dlsym(RTLD_DEFAULT, ...)`, which the wrapper does not expose. The lifetime
 	// and the lookup are the two differences, so this is a narrower contract
-	// (REUSE.md §3 cases 1 and 3), not a second loader.
+	// (REUSE.md §3 cases 1 and 3), not a second loader. `probeBackendPlugin`
+	// below is the same exception: it copies every descriptor value out and
+	// closes the handle immediately.
 	void* handle = ::dlopen(path.c_str(), RTLD_NOW | RTLD_LOCAL);
 	if (handle == nullptr) {
 		const char* reason = ::dlerror();

@@ -4,7 +4,6 @@
 
 #include <algorithm>
 #include <filesystem>
-#include <fstream>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -14,21 +13,13 @@
 // Including the umbrella here also proves it is usable as a whole.
 #include "WasmBase/WasmJit.hpp"
 
+#include "helper.hpp"
+
 #ifndef WASM_TESTSUITE_SOURCE_DIR
 #define WASM_TESTSUITE_SOURCE_DIR ""
 #endif
 
 namespace {
-
-std::string readTextFile(const std::filesystem::path& path)
-{
-	std::ifstream stream(path, std::ios::binary);
-	if (!stream)
-		throw std::runtime_error("cannot open '" + path.string() + "'");
-	std::stringstream buffer;
-	buffer << stream.rdbuf();
-	return buffer.str();
-}
 
 // The three tiers of docs/EMBEDDING_SURFACE.md §6.1.1. These lists are the
 // contract: a new header fails the first test until it is added to one of them,

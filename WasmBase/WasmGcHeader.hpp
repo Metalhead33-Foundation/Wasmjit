@@ -15,6 +15,7 @@ WASMJIT_VISIBLE_BEGIN
 #include "WasmByteOrder.hpp"
 #include "WasmCanonicalType.hpp"
 #include "WasmType.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
@@ -210,7 +211,10 @@ private:
 /** \brief Rounds a byte offset up to an alignment boundary. \param value Original byte offset. \param alignment Required alignment (non-zero). \return Smallest aligned offset not less than value. */
 inline size_t gcAlignUp(size_t value, size_t alignment)
 {
-	return (value + alignment - 1) / alignment * alignment;
+	//! One spelling of align-up in the tree (`extern/MhLib/docs/REUSE.md` §7.1):
+	//! the arithmetic is `Elv::Util::div_ceil`'s; this keeps the GC layout's name
+	//! on it so a backend and the runtime still cite the same helper (H1).
+	return Elv::Util::div_ceil(value, alignment) * alignment;
 }
 
 /** \brief Returns the byte size of one core GC storage type. \param st Storage type to measure. \return Size in bytes, including pointer-sized reference fields. */

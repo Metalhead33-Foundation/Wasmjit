@@ -182,7 +182,7 @@ ModuleCallCache::~ModuleCallCache()
 
 const ModuleFfiEntry* ModuleCallCache::find(std::string_view name) const
 {
-	const auto found = byName_.find(std::string(name));
+	const auto found = byName_.find(name);
 	return found == byName_.end() ? nullptr : &entries_[found->second];
 }
 
@@ -355,7 +355,7 @@ ComponentCallCache::ComponentCallCache(ComponentInstanceHandle& instance)
 
 const ComponentFfiEntry* ComponentCallCache::find(std::string_view name) const
 {
-	const auto found = byName_.find(std::string(name));
+	const auto found = byName_.find(name);
 	return found == byName_.end() ? nullptr : &entries_[found->second];
 }
 

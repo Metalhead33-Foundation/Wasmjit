@@ -13,6 +13,21 @@
   reference implementation every backend may call. They are deliberately
   scalar and use no host FP16 type, so results are the same on every target.
 
+  \section wasm_f16_reuse What this is built from
+
+  | Need | Existing owner | What this file keeps instead |
+  |---|---|---|
+  | a binary16 value and f32↔binary16 conversion | `half_float::half` (`Elvavena/Util/half.hpp`) | a 16-bit lane plus `f32ToF16`/`f16ToF32` |
+  | a demotion that produces the canonical NaN | this file's `f32ToF16` (`0x7E00`) | `half_float::half`'s payload-propagating conversion |
+  | f64 → binary16 | nothing: `half.hpp` is `float`-based | `f64ToF16`, which has no owner to call |
+
+  `half_float::half` is *software*, not a host FP16 type, so "portable" is not
+  the reason for the copy — the contract is (`extern/MhLib/docs/REUSE.md` §3
+  case 3): the canonical NaN above, the `f64` path, and the SIMD proposal's
+  `min`/`max`/`madd` NaN and sign rules rather than a `std::float_round_style`.
+  Where the wasm contract does not differ, the owner's conversion is the one to
+  call.
+
   This header is part of the exported surface: every declaration in it is
   exported (docs/EMBEDDING_SURFACE.md ES-4).
 */

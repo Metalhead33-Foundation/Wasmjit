@@ -1,12 +1,16 @@
 #ifndef HELPER_HPP
 #define HELPER_HPP
 #include <Euphemy/Io/EuphFile.hpp>
+#include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <iostream>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 #include "TestBackend.hpp"
 #include "WasmBase/WasmModule.hpp"
 #include "WasmBase/WasmRegistryImportResolver.hpp"
@@ -32,6 +36,46 @@
  * \throws Standard parsing or I/O exceptions if the fixture cannot be loaded.
  */
 WASM::Module loadTestModule(const char* moduleName);
+
+/**
+ * \brief Reads a whole file through `Euph::Io::File`.
+ * \param path File to read.
+ * \return The file's bytes, in order.
+ * \throws Standard I/O exceptions when the file cannot be opened or read.
+ *
+ * The harness reads files through `Euphemy/Io` rather than `std::ifstream`
+ * (`extern/MhLib/docs/REUSE.md` §7.1): one reader, one failure mode.
+ */
+std::vector<std::byte> readFileBytes(const std::string& path);
+
+/**
+ * \brief Reads a whole text file through `readFileBytes`.
+ * \param path File to read.
+ * \return The file's contents as text.
+ * \throws Standard I/O exceptions when the file cannot be opened or read.
+ */
+std::string readTextFile(const std::string& path);
+
+/**
+ * \brief Reads a text file, returning an empty string when it is absent.
+ * \param path File to read.
+ * \return The file's contents, or an empty string when it cannot be opened.
+ *
+ * Optional harness inputs (a generated corpus, a known-failure list) use this:
+ * "the file was not produced" is an empty input, not a failure.
+ */
+std::string readTextFileIfPresent(const std::string& path);
+
+/**
+ * \brief Creates or truncates a file and writes text into it.
+ * \param path File to write.
+ * \param text Bytes to write.
+ * \throws Standard I/O exceptions when the file cannot be opened or written.
+ *
+ * The write half of the same rule: `Euph::Io::File` owns file I/O in this tree,
+ * so a generated-source dump is not a second way to open one.
+ */
+void writeTextFile(const std::filesystem::path& path, std::string_view text);
 
 /** \brief Owns a parsed module together with its instantiated runtime instance. */
 struct LoadedModule {

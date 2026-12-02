@@ -258,9 +258,14 @@ void DiagnosticState::setCapacity(std::uint32_t newCapacity) noexcept
 		// Keep the newest records; a capacity of zero drops them all.
 		if (newCapacity == 0) {
 			records.clear();
-		} else if (records.size() > newCapacity) {
-			records.erase(records.begin(),
-					records.begin() + static_cast<std::ptrdiff_t>(records.size() - newCapacity));
+			records.shrink_to_fit();
+		} else {
+			// Make room once, so the steady state never relocates on `emit`
+			// (`extern/MhLib/docs/REUSE.md` §7.1's allocation-free history).
+			records.reserve(newCapacity);
+			if (records.size() > newCapacity)
+				records.erase(records.begin(),
+						records.begin() + static_cast<std::ptrdiff_t>(records.size() - newCapacity));
 		}
 	} catch (...) {
 		// A shrinking operation only destroys storage; nothing to recover.

@@ -24,6 +24,7 @@
 #include "../WasmBase/wasm_f16.hpp"
 
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
+#include <Elvavena/Util/ElvMathUtil.hpp>
 
 #include <ffi.h>
 
@@ -2404,7 +2405,7 @@ std::size_t OpcodeDispatcher::callAreaSlots() const
 	if (!needsStagingCall_)
 		return kRegisterCallOutSlots;
 	const std::size_t staging =
-			(maxStagingCallBytes_ + kSlotBytes - 1) / kSlotBytes;
+			Elv::Util::div_ceil(maxStagingCallBytes_, static_cast<std::size_t>(kSlotBytes));
 	return kRegisterCallOutSlots + staging;
 }
 

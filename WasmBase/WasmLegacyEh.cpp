@@ -4,6 +4,7 @@
 #include "WasmOpcodeDispatcher.hpp"
 #include "WasmStore.hpp"
 #include "WasmType.hpp"
+#include <Elvavena/Io/ElvDataStream.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -131,16 +132,17 @@ private:
 //! An unsigned LEB128 read straight from the body bytes.
 std::uint32_t readUnsignedLeb(const std::vector<std::uint8_t>& code, std::size_t& at, std::size_t end)
 {
-	std::uint32_t value = 0;
-	unsigned shift = 0;
-	while (at < end) {
-		const std::uint8_t byte = code[at++];
-		value |= static_cast<std::uint32_t>(byte & 0x7Fu) << shift;
-		if ((byte & 0x80u) == 0)
-			return value;
-		shift += 7;
-		if (shift > 28)
-			break;
+	// The shared decoder owns the format (`extern/MhLib/docs/REUSE.md` §7.1);
+	// the view is exactly the bytes this rewrite has not consumed yet.
+	Euph::Io::ConstBufferDevice device(
+			Euph::Io::ConstBufferDevice::span_cast(std::span<const std::uint8_t>(
+					code.data() + at, end - at)));
+	try {
+		const std::uint32_t value = Elv::Io::readULEB128<std::uint32_t>(device);
+		at += static_cast<std::size_t>(device.tell());
+		return value;
+	} catch (const std::exception&) {
+		at = end;
 	}
 	throw std::runtime_error("legacy exception handling: malformed LEB128 in a rewritten body");
 }

@@ -14,6 +14,42 @@ WASM::Module loadTestModule(const char* moduleName)
 	return module;
 }
 
+std::vector<std::byte> readFileBytes(const std::string& path)
+{
+	Euph::Io::File file(path.c_str(), Elv::Io::Mode::READ);
+	std::vector<std::byte> bytes(file.size());
+	if (!bytes.empty()) {
+		const size_t read = file.read(bytes.data(), 1, bytes.size());
+		bytes.resize(read);
+	}
+	return bytes;
+}
+
+std::string readTextFile(const std::string& path)
+{
+	const std::vector<std::byte> bytes = readFileBytes(path);
+	if (bytes.empty())
+		return {};
+	return std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+}
+
+std::string readTextFileIfPresent(const std::string& path)
+{
+	try {
+		return readTextFile(path);
+	} catch (const std::exception&) {
+		return {};
+	}
+}
+
+void writeTextFile(const std::filesystem::path& path, std::string_view text)
+{
+	const std::string native = path.string();
+	Euph::Io::File file(native.c_str(), Elv::Io::Mode::WRITE);
+	if (!text.empty())
+		(void)file.write(text.data(), 1, text.size());
+}
+
 LoadedModule loadAndInstantiateTestModule(const char* moduleName, WASM::RegistryImportResolver& imports, TestBackend::Session& backend)
 {
 	// The harness exposes the one synthetic module the engine ships (the guest log

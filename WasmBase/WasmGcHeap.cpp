@@ -1,5 +1,6 @@
 #include "WasmGcHeap.hpp"
 #include "WasmStore.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <cstring>
 #include <new>
@@ -172,7 +173,8 @@ void* GcHeap::allocate(RegionSet& set, size_t size)
 	std::scoped_lock lock(mutex_);
 	if (size == 0)
 		size = 1;
-	const size_t rounded = (size + kGranularity - 1) / kGranularity * kGranularity;
+	const size_t rounded =
+			Elv::Util::div_ceil(size, static_cast<size_t>(kGranularity)) * kGranularity;
 	// The inline threshold is a store limit (`StoreLimits::gcInlineClassBytes`),
 	// so a host can send more objects to dedicated regions; it is clamped to the
 	// segregated-class table's fixed size by `Store`'s resolution.

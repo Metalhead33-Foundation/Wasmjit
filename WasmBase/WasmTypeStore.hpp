@@ -26,6 +26,8 @@ WASMJIT_VISIBLE_BEGIN
 #include <utility>
 #include <vector>
 
+#include <Elvavena/Util/ElvStringhashMap.hpp>
+
 namespace WASM {
 
 //! \brief Unified type records (docs/proposals/TYPE_MODEL.md §7)
@@ -683,7 +685,10 @@ private:
 	std::vector<ComponentComponentPayload> componentComponentPayloads_; //!< Payloads of component component types.
 
 	std::vector<std::string> strings_; //!< The string arena, indexed by `StringId`.
-	std::unordered_map<std::string, StringId> stringIds_; //!< Deduplication map for `strings_`.
+	//! Deduplication map for `strings_`; transparent, so interning a
+	//! `std::string_view` does not allocate a `std::string` to look it up
+	//! (`extern/MhLib/docs/REUSE.md` §7.1).
+	Elv::Util::UnorderedStrMap<StringId> stringIds_;
 
 	//! Closed component records keyed by a canonical byte key. Records that
 	//! contain a component-local type index are deliberately absent: the index

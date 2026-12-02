@@ -6,6 +6,7 @@
 #include "WasmBase/WasmRegistryImportResolver.hpp"
 #include "WasmBase/WasmRuntime.hpp"
 #include "TestFixtures.hpp"
+#include "helper.hpp"
 
 #include <Euphemy/Io/EuphConstBufferDevice.hpp>
 
@@ -14,9 +15,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <fstream>
 #include <future>
-#include <iterator>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -27,15 +26,7 @@ namespace {
 
 std::vector<std::byte> readComponentFixture(const char* name)
 {
-	const std::string path = std::string(WASM_TEST_DIR) + name + ".wasm";
-	std::ifstream stream(path, std::ios::binary);
-	REQUIRE(stream);
-	std::vector<char> bytes((std::istreambuf_iterator<char>(stream)),
-			std::istreambuf_iterator<char>());
-	std::vector<std::byte> out(bytes.size());
-	for (std::size_t i = 0; i < bytes.size(); ++i)
-		out[i] = static_cast<std::byte>(bytes[i]);
-	return out;
+	return readFileBytes(std::string(WASM_TEST_DIR) + name + ".wasm");
 }
 
 } // namespace

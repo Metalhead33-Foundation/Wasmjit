@@ -1,4 +1,5 @@
 #include "WasmTypeStore.hpp"
+#include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
 #include <stdexcept>
 
@@ -131,7 +132,9 @@ constexpr uint64_t kMaxAbiLayoutSize = uint64_t{1} << 30;
 
 uint64_t alignAbiOffset(uint64_t value, uint64_t alignment)
 {
-	return (value + alignment - 1) / alignment * alignment;
+	// Forwarder, not a second spelling (`extern/MhLib/docs/REUSE.md` §7.1):
+	// `Elv::Util::div_ceil` owns the arithmetic.
+	return Elv::Util::div_ceil(value, alignment) * alignment;
 }
 
 // Canonical ABI `join`: only i32/f32 can be joined to i32; every other
@@ -1038,7 +1041,7 @@ TypeSpan TypeStore::appendComponentDecls(std::span<const ComponentDeclRecord> de
 
 StringId TypeStore::internString(std::string_view text)
 {
-	const auto it = stringIds_.find(std::string(text));
+	const auto it = stringIds_.find(text);
 	if (it != stringIds_.end())
 		return it->second;
 	const StringId id = static_cast<StringId>(strings_.size());

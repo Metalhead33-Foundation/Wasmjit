@@ -3,13 +3,14 @@
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
-#include <fstream>
 #include <regex>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <vector>
+
+#include "helper.hpp"
 
 // Populated by Test.pro. The proposal notes live next to Test/ in the source
 // tree (docs/proposals), not in the shadow build directory.
@@ -18,17 +19,6 @@
 #endif
 
 namespace {
-
-std::string readTextFile(const std::filesystem::path& path)
-{
-	std::ifstream stream(path, std::ios::binary);
-	if (!stream)
-		throw std::runtime_error("cannot open '" + path.string() + "'");
-
-	std::stringstream buffer;
-	buffer << stream.rdbuf();
-	return buffer.str();
-}
 
 // The numbers of the `## N. Heading` lines, in source order.
 std::vector<unsigned> sectionNumbers(const std::string& text)

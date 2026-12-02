@@ -2,11 +2,12 @@
 
 #include "BindingSchema.hpp"
 
+#include <Euphemy/Io/EuphFile.hpp>
+
 #include <algorithm>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
-#include <fstream>
 #include <map>
 #include <optional>
 #include <set>
@@ -20,12 +21,20 @@ namespace {
 
 using Json = nlohmann::ordered_json;
 
+//! Reads a whole file through `Euphemy/Io` (`extern/MhLib/docs/REUSE.md`
+//! §7.1). A file a child process has not written yet reads as empty.
 std::string readText(const std::filesystem::path& path)
 {
-	std::ifstream input(path, std::ios::binary);
-	std::ostringstream text;
-	text << input.rdbuf();
-	return text.str();
+	try {
+		const std::string native = path.string();
+		Euph::Io::File file(native.c_str(), Elv::Io::Mode::READ);
+		std::string text(file.size(), '\0');
+		if (!text.empty())
+			text.resize(file.read(text.data(), 1, text.size()));
+		return text;
+	} catch (const std::exception&) {
+		return {};
+	}
 }
 
 std::string stringAt(const Json& object, std::string_view key)

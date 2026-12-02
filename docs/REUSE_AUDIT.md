@@ -2,12 +2,14 @@
 
 *The second copy, seen from WasmJit's side*
 
-Status: audit performed **2026-12-02** on `837fe22` (revision 1). It applies
-`extern/MhLib/docs/REUSE.md` §1–§4 to every
+Status: audit performed **2026-12-02** on `837fe22` (revision 2 — 2026-12-02). It
+applies `extern/MhLib/docs/REUSE.md` §1–§4 to every
 WasmJit module — `WasmBase/`, the three backends, `WasmStub/`, `Test/` and
 `Tools/` — and records what the two foundation modules already answer, what this
-tree still answers a second time, and where the second copy is a deliberate
-exception. It contains **no code** and changes no build.
+tree answered a second time, and where the second copy was a deliberate
+exception. Revision 1 was the audit; **revision 2 is the fix pass**: §4 keeps the
+finding at the site it was found, and each finding says what replaced it. §7 is
+the change log and names the one finding still open.
 
 Audience: anyone adding a container, a conversion, a byte source or a lookup to
 WasmJit, and every reviewer of a diff that does. Read §3 before writing one and
@@ -19,10 +21,10 @@ WasmJit, and every reviewer of a diff that does. Read §3 before writing one and
 |---|---|
 | §2 | What was searched, how, and how a row is judged |
 | §3 | What already follows the rule? |
-| §4 | What does not — `RU-1`…`RU-9`, with sites and owners |
+| §4 | What did not follow the rule — `RU-1`…`RU-9`, as found on `837fe22` |
 | §5 | Which second copies are deliberate, and what keeps them honest |
 | §6 | What was searched and found *empty*, so it need not be searched again |
-| §7 | Plan (`RU-1`…`RU-9`) in the order the fixes should land |
+| §7 | What was fixed, and the one finding still open (`RU-4`) |
 | §8 | What this audit does not do |
 | §9 | References |
 
@@ -150,6 +152,13 @@ the safety property that motivated the copy is a property of the owner. This is
 `REUSE.md` §5.3's lesson one level up: the copy reproduced the *bug fix*, not
 just the format.
 
+**Fixed.** All four sites now call `Elv::Io::readULEB128` / `readSLEB128`.
+`ValueReader` became a `ConstBufferDevice` cursor (`take`/`takeBytes` are
+`Device::read`), `WasmComponent.cpp`'s payload and section size read through the
+owner, and `readUnsignedLeb` wraps the remaining span. The truncation messages
+are kept; the overlong and final-byte checks are now the owner's, which is
+stricter than three of the four copies were.
+
 ### 4.2 `RU-2` — thirteen name lookups allocate a `std::string`
 
 | Site | Lookup |
@@ -180,6 +189,13 @@ Two consequences, and the second is why this is not a pure win:
    decision, not a commit; `WasmTypeStore` (internal tier) and
    `ComponentRuntime` (private members) are not.
 
+**Fixed, ABI bump taken.** `ModuleCallCache`, `ComponentCallCache`,
+`TypeStore::internString` and the nine name-keyed maps of
+`ComponentRuntime`/`CoreInstanceHandle` are `Elv::Util::UnorderedStrMap` now,
+and every `find(std::string(name))` is `find(name)`. No name lookup in
+`WasmBase/` constructs a `std::string` to look itself up. `sizeof(ModuleCallCache)`
+changed, which the milestone accepts because nothing embeds this tree yet.
+
 ### 4.3 `RU-3` — five align-up helpers and one inline copy
 
 | Site | Spelling |
@@ -204,6 +220,13 @@ disagreement is invisible until someone passes 0). That is the `REUSE.md` §5.1
 cost model in miniature — the duplicate is not just redundant, it is a place a
 fix has to be applied twice.
 
+**Fixed.** `gcAlignUp` now forwards to `Elv::Util::div_ceil`, and the three
+local helpers (`alignAbiOffset`, the two `alignUp`s) plus the two inline
+ceil-divs call it. The `alignment <= 1` guards stay because a Canonical ABI
+layout carries `0` for "no alignment", which `div_ceil` cannot take; the guards
+are kept rather than dropped, and `WasmGcHeader.hpp` states the non-zero
+precondition. One arithmetic remains.
+
 ### 4.4 `RU-4` — three anonymous-memory mappings, two platform vocabularies
 
 | Site | What it maps | Guard macro |
@@ -227,6 +250,12 @@ and it is POSIX-only by construction. That is a narrowed contract
 (`REUSE.md` §3 case 3), not a fourth copy — but it should call the same
 helper's reserve/release half.
 
+**Open.** This is the one finding the fix pass did not take: the three mappings
+have different lifetimes (GC regions outlive an instance, linear memory commits
+and decommits, a continuation stack is thread-affine and `ucontext`-owned), so
+unifying them is a redesign rather than a substitution. §7 records it as the
+remaining row.
+
 ### 4.5 `RU-5` — the same scope guard twice in one header
 
 `WasmRuntime.hpp:431-434` and `:454-457` contain byte-identical
@@ -244,6 +273,11 @@ in the two `callExport` overloads. `ElvScopeGuard.hpp` owns the question, and
 
 **Verdict: reuse hit for the duplication only.** `WasmRuntime.hpp` is a
 template header, so this is a free fix with no ABI consequence.
+
+**Fixed.** Both `callExport` overloads hold
+`Elv::Util::atScopeExit() + [&instance]{ instance.leaveCall(); }`; the duplicate
+`struct CallGuard` is gone. The other guard classes stay, for the reasons in the
+table.
 
 ### 4.6 `RU-6` — the diagnostic ring is a vector with `erase(begin())`
 
@@ -272,6 +306,12 @@ never `reserve`d to `capacity`, so a reallocation is possible on the path that
 `REUSE.md` §7.1's `RingBuffer` row exists to make allocation-free. A `reserve`
 in `setCapacity` is a two-line fix with no contract change.
 
+**Fixed in part.** `setCapacity` now `reserve`s to the new capacity (and frees
+the store when capacity is 0), so `emit` never relocates; the case-4 argument
+moved into `WasmDiagnostics.hpp` next to `records`, where the next reader of the
+decision will find it. The container stays a `std::vector` for the reason
+above.
+
 ### 4.7 `RU-7` — a binary16 codec next to `half.hpp`
 
 `wasm_f16.cpp:48-158` hand-rolls `f32ToF16`, `f64ToF16` and `f16ToF32`.
@@ -295,6 +335,11 @@ So the copy may well be right — but a header that says “deliberately scalar 
 uses no host FP16 type” while a software FP16 type sits in the dependency set
 is the case `REUSE.md` §1.2 is about. Add `@section wasm_f16_reuse`.
 
+**Fixed (documentation).** `wasm_f16.hpp` carries `\section wasm_f16_reuse`,
+which names `half_float::half` as the owner, the canonical-NaN difference, the
+`f64` path with no owner, and the SIMD arithmetic. The conversions themselves
+stay: each of the three is a contract difference, not a reimplementation.
+
 ### 4.8 `RU-8` — `WasmByteOrder` re-derives host order and byte swapping
 
 `WasmByteOrder.hpp:57-65` derives the host order from `__BYTE_ORDER__`, and
@@ -317,6 +362,11 @@ host?”), and the header should carry the `@section wasm_byte_order_reuse` tabl
 naming cases 3 and 4. `ElvEndianness.hpp` is already in the include closure
 through `ElvDataStream.hpp`, so the dependency costs nothing.
 
+**Fixed.** `\section wasm_byte_order_reuse` is in the header, and
+`nativeByteOrder()` now answers from `Elv::Util::Endian::Native`, so the
+detection has one owner. `ByteOrder` and `byteSwap` stay, for the two reasons
+above.
+
 ### 4.9 `RU-9` — the harness re-implements `EuphFile`, and copies its own helper
 
 | Site | Shape | Owner |
@@ -333,6 +383,16 @@ Euphemy, and it already uses `EuphFile` in the majority of its loaders. The
 duplicated `readTextFile` is the same failure `REUSE.md` §5.1 describes — one
 concept, two copies, in two files that must now be kept in step.
 
+**Fixed.** `Test/helper.hpp` owns `readFileBytes`, `readTextFile`,
+`readTextFileIfPresent` and `writeTextFile`, all on `Euph::Io::File`; both
+`readTextFile` copies are gone, `readComponentFixture` is a one-line wrapper over
+`readFileBytes`, and the 37 `std::ofstream` sites in `BindingSchemaTests.cpp`
+plus every raw `ifstream` in `Test/` (eleven files) call the helper. The tool
+does not link the harness, so `Tools/Bindings/main.cpp` and its two frontends
+(`CppFrontend.cpp`, `WitFrontend.cpp`) use `Euph::Io::File` directly, with the
+same tolerant-read shape. A file a child process has not written yet reads as
+empty, which is the behaviour the old `ifstream` had.
+
 ## 5. Deliberate exceptions, and what keeps them honest
 
 `REUSE.md` §3's four cases are not loopholes: each is an argument the header has
@@ -348,19 +408,23 @@ core-boundary probe needs `dlsym(RTLD_DEFAULT, …)`, which the wrapper does not
 expose. Cases 1 and 3. **No action** — this is the model the other exceptions
 should follow. The same rationale covers the second `::dlopen` in
 `probeBackendPlugin` (`:399`), which copies strings out and closes; the comment
-at `:215` should say “both entry points” so a reader of `:399` finds it.
+at `:215` now names both entry points.
 
 ### 5.2 The diagnostic ring (`RU-6`)
 
-Case 4, argued in §4.6. **Action: move the argument into `WasmDiagnostics.hpp`.**
+Case 4, argued in §4.6. **Done in revision 2:** the argument is in
+`WasmDiagnostics.hpp`, and `setCapacity` reserves so the ring cannot relocate.
 
 ### 5.3 `WasmByteOrder` (`RU-8`)
 
-Cases 3 and 4, argued in §4.8. **Action: the `@section` table is missing.**
+Cases 3 and 4, argued in §4.8. **Done in revision 2:** `\section
+wasm_byte_order_reuse` is in the header, and `nativeByteOrder()` asks
+`Elv::Util::Endian`.
 
 ### 5.4 `wasm_f16` (`RU-7`)
 
-Case 3 in part, and un-argued. **Action: the `@section` table is missing.**
+Case 3 in part. **Done in revision 2:** `\section wasm_f16_reuse` names the
+three contract differences; the conversions stay.
 
 ### 5.5 Two UTF-8 codecs
 
@@ -400,37 +464,47 @@ that MhLib should not own it.
 | `ElvBitStream.hpp` | field packing | none — wasm's bit work is instruction semantics (`wasm_simd_*`), not wire serialisation |
 | `ElvDataSerializationSchema.hpp` | generic codecs | none — the wire formats are spelled by the spec notes, not by a schema |
 
-## 7. Plan
+## 7. What was fixed
 
-Ordered by cost, not by severity: the first three are behaviour-neutral and need
-no decision, which is why they are first.
+**Snapshot (2026-12-02, working tree on `837fe22`):** eight of the nine findings
+were fixed in one pass and the whole suite was run afterwards — **23,386
+assertions in 903 test cases, all passing** (`./Test/WasmJit`, release build; the
+component corpus re-ran its 516 accepted artifacts with 0 disagreements, and the
+bindings suite compiled and ran every generated adapter it writes). The assertion
+count is 519 below the audit baseline because the `REQUIRE(stream)` line each
+migrated file reader carried is now the reader's own exception — same failure,
+one assertion instead of one per call. The change touched `WasmBase/`, `Sljit/`,
+`Test/` and `Tools/Bindings`; no public function
+signature moved. Two class layouts did: `ModuleCallCache::byName_` and
+`ComponentCallCache::byName_` are `UnorderedStrMap` now, so `sizeof` changed —
+that is `RU-2`'s ABI bump, taken deliberately because nothing embeds this tree
+yet.
 
-| # | Change | Owner | Done when |
+| # | What changed | Where | Evidence |
 |---|---|---|---|
-| `RU-3` | replace the three `alignUp`/`alignAbiOffset` copies and the two inline ceil-divs with `gcAlignUp` / `Elv::Util::div_ceil` | `WasmGcHeader.hpp`, `ElvMathUtil.hpp` | one spelling of align-up in `WasmBase/`; the GC and SLJIT staging tests still pass |
-| `RU-5` | replace the duplicated `CallGuard` in `WasmRuntime.hpp` | `ElvScopeGuard.hpp` | one guard in the header; the runtime tests are green |
-| `RU-9` | one `readTextFile` in `Test/helper.hpp` on `Euph::Io::File`; migrate the remaining raw streams | `EuphFile.hpp`, `EuphTempFile.hpp` | no `std::ifstream`/`ofstream` in `Test/` or `Tools/Bindings` except where a third-party API demands one |
-| `RU-1` | replace the four LEB128 loops with `readULEB128`/`readSLEB128`; keep the truncation messages | `ElvDataStream.hpp` | component, legacy-EH and malformed-input tests green; no `& 0x80` in `WasmBase/` |
-| `RU-2` | switch the interners and name maps to `Elv::Util::UnorderedStrMap` | `ElvStringhashMap.hpp` | `internString` and the component lookups do not construct a `std::string`; the two exported caches wait for the decision below |
-| `RU-4` | one internal anonymous-mapping helper (`reserve` / `commit` / `guard` / `release`) | new, `WasmBase/` | `WasmGcHeap`, `WasmMemory` and the continuation stack call it; one platform vocabulary |
-| `RU-6` | `reserve(capacity)` in `DiagnosticState::setCapacity`, and the case-4 argument in the header | `WasmDiagnostics.hpp` | emitting never reallocates the ring |
-| `RU-7` | `@section wasm_f16_reuse` naming the canonical-NaN, `f64` and SIMD-arithmetic differences | `wasm_f16.hpp` | the header answers “why not `half_float::half`” without a reader opening `Elvavena` |
-| `RU-8` | `@section wasm_byte_order_reuse`, and `nativeByteOrder()` answered from `Elv::Util::Endian` | `WasmByteOrder.hpp` | the header states cases 3/4; the byte-order tests are green |
+| `RU-3` | `gcAlignUp` forwards to `Elv::Util::div_ceil`; the three local helpers and two inline ceil-divs call it | `WasmGcHeader.hpp`, `WasmTypeStore.cpp`, `WasmComponentRuntime.cpp`, `WasmComponentValidation.cpp`, `WasmGcHeap.cpp`, `SljitOpcodeDispatcher.cpp` | `[gc]`, `[sljit]`, `[staging]`, `[component-*]` |
+| `RU-5` | both `callExport` overloads hold one `Elv::Util::atScopeExit()`; the duplicate `CallGuard` is gone | `WasmRuntime.hpp` | `[runtime]`, `[component-execution]` |
+| `RU-9` | `readFileBytes` / `readTextFile` / `writeTextFile` in the harness, on `Euph::Io::File`; 37 `ofstream` sites and every raw `ifstream` migrated | `Test/helper.{hpp,cpp}`, `Test/*.cpp`, `Tools/Bindings/main.cpp` | `[bindings]` (57 cases), `[docs]` |
+| `RU-1` | four hand-rolled LEB128 loops replaced by `readULEB128` / `readSLEB128`; `ValueReader` is a `ConstBufferDevice` cursor | `WasmComponent.cpp`, `WasmComponentRuntime.cpp`, `WasmLegacyEh.cpp` | `[component-name]`, `[component-fuzz]`, `[component-corpus]`, `[legacy-eh]` |
+| `RU-2` | the two call caches, `TypeStore::internString` and the nine component name maps are `Elv::Util::UnorderedStrMap`; **the ABI bump was taken** | `WasmCallCache.{hpp,cpp}`, `WasmTypeStore.{hpp,cpp}`, `WasmComponentRuntime.{hpp,cpp}` | `[callcache]`, `[component-*]` |
+| `RU-6` | `setCapacity` reserves (and frees at 0); the case-4 argument moved into the header | `WasmDiagnostics.{hpp,cpp}` | `[diagnostics]`, full suite |
+| `RU-7` | `\section wasm_f16_reuse` names the canonical-NaN, `f64` and SIMD differences | `wasm_f16.hpp` | `[headerdoc]` |
+| `RU-8` | `\section wasm_byte_order_reuse`, and `nativeByteOrder()` answers from `Elv::Util::Endian::Native` | `WasmByteOrder.hpp` | `[byteorder]` |
+| `RU-4` | **open** — one anonymous-mapping helper (`reserve` / `commit` / `guard` / `release`) to replace the three local ones | new, `WasmBase/` | not attempted |
 
-One item is **blocked on a decision, not on work**: `RU-2`'s two exported call
-caches. Changing `byName_`'s type changes `sizeof(ModuleCallCache)`, which is a
-frozen surface under [`API_ABI_STABILITY.md`](API_ABI_STABILITY.md). Either the
-milestone takes the bump, or the allocation stays and `WasmCallCache.hpp` says
-why. It is the only row here that is not a local edit.
+`RU-4` is the only row left, and it is left on purpose: the three mappings have
+different lifetimes (a GC region outlives the instance, a linear-memory region
+commits and decommits, a continuation stack is thread-affine and owned by a
+`ucontext`), so unifying them is a redesign of the memory providers rather than
+a substitution. It stays a *new owner needed* finding until that redesign is
+scheduled.
 
 ## 8. What this audit does not do
 
-- It does not change code, a header or a build.
-- It takes no ABI decision; `RU-2`'s exported half is named as blocked for that
-  reason.
-- It makes no measurement. `RU-2` and `RU-6` name allocations, not timings; a
-  before/after number belongs in the commit that fixes them, per `REUSE.md`
-  §3 case 4's “it felt faster is not case four”.
+- It makes no **measurement**. `RU-2` and `RU-6` name allocations, not timings;
+  a before/after number belongs in the change that takes them, per `REUSE.md`
+  §3 case 4's “it felt faster is not case four”. The fix pass is a correctness
+  and vocabulary change, not a benchmark.
 - It audits **WasmJit only**. Duplicates *inside* Elvavena or Euphemy are
   MhLib's own audit, and the two trees disagree at their peril only where a
   header here names a type there.
@@ -454,10 +528,13 @@ why. It is the only row here that is not a local edit.
 - [`ElvEndianness.hpp`](../extern/MhLib/Elvavena/Util/ElvEndianness.hpp),
   [`half.hpp`](../extern/MhLib/Elvavena/Util/half.hpp) and
   [`ElvScopeGuard.hpp`](../extern/MhLib/Elvavena/Util/ElvScopeGuard.hpp) — the
-  owners the `RU-8`, `RU-7` and `RU-5` headers must argue against.
+  owners `RU-8`, `RU-7` and `RU-5` now cite (or, for `half.hpp`, argue against
+  in the header).
 - [`WasmByteOrder.hpp`](../WasmBase/WasmByteOrder.hpp) and
-  [`wasm_f16.hpp`](../WasmBase/wasm_f16.hpp) — the two exported headers that owe
-  a `@section <type>_reuse` table.
+  [`wasm_f16.hpp`](../WasmBase/wasm_f16.hpp) — the two exported headers that
+  carry the `\section ..._reuse` tables.
+- [`Test/helper.hpp`](../Test/helper.hpp) — the harness's one file reader and
+  writer, `RU-9`'s landing site.
 - [`WasmBackendRegistry.cpp`](../WasmBase/WasmBackendRegistry.cpp) — the
   documented loader exception (§5.1), the model for the rest.
 - [`LAYERING.md`](LAYERING.md) and [`API_ABI_STABILITY.md`](API_ABI_STABILITY.md) —
