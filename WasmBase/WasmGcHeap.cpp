@@ -1,5 +1,5 @@
 #include "WasmGcHeap.hpp"
-#include "WasmAnonymousMemory.hpp"
+#include <Euphemy/Memory/EuphVirtualMemory.hpp>
 #include "WasmStore.hpp"
 #include <Elvavena/Util/ElvMathUtil.hpp>
 #include <algorithm>
@@ -12,7 +12,7 @@ GcHeap::~GcHeap()
 {
 	for (Region* r : regions) {
 		if (r->base != nullptr)
-			releaseAnonymous(r->base, r->capacity);
+			Euph::Memory::releaseAnonymous(r->base, r->capacity);
 		delete r;
 	}
 	regions.clear();
@@ -53,7 +53,7 @@ GcHeap::Region* GcHeap::createRegion(RegionSet& set, size_t blockSize, size_t ca
 	// page-aligned (so every 16-byte block in a region is 16-aligned), and keeps
 	// the libc allocator out of the wasm allocation path entirely (docs/SAFETY.md
 	// §2.3, docs/proposals/GC.md GC-2).
-	void* mem = mapAnonymous(capacity);
+	void* mem = Euph::Memory::mapAnonymous(capacity);
 	if (mem == nullptr) {
 		owner_.releaseBytes(capacity, MemoryCategory::GcHeap);
 		return nullptr;
@@ -109,7 +109,7 @@ void GcHeap::releaseRegion(Region* r)
 
 	reservedBytes -= r->capacity;
 	if (r->base != nullptr)
-		releaseAnonymous(r->base, r->capacity);
+		Euph::Memory::releaseAnonymous(r->base, r->capacity);
 	delete r;
 }
 

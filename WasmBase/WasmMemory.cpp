@@ -1,5 +1,5 @@
 #include "WasmMemory.hpp"
-#include "WasmAnonymousMemory.hpp"
+#include <Euphemy/Memory/EuphVirtualMemory.hpp>
 #include "WasmVMContext.hpp"
 #include "WasmTrap.hpp"
 #include <cstring>
@@ -146,36 +146,36 @@ bool PrivateLinearMemory::growMemory(uint64_t deltaPages)
 bool SharedLinearMemory::reserveMemory(size_t bytes)
 {
 	// The reservation is the core's one anonymous-memory owner: no access, no
-	// resident memory, and a base pointer that never moves (WasmAnonymousMemory.hpp;
+	// resident memory, and a base pointer that never moves (Euphemy/Memory/EuphVirtualMemory.hpp;
 	// extern/MhLib/docs/REUSE.md §3 case 3).
 	reservedBytes = bytes;
-	reservedRegion = reserveAnonymous(bytes);
+	reservedRegion = Euph::Memory::reserveAnonymous(bytes);
 	return reservedRegion != nullptr;
 }
 
 void SharedLinearMemory::releaseMemory()
 {
 	if (!reservedRegion) return;
-	releaseAnonymous(reservedRegion, reservedBytes);
+	Euph::Memory::releaseAnonymous(reservedRegion, reservedBytes);
 	reservedRegion = nullptr;
 	reservedBytes = 0;
 }
 
 bool SharedLinearMemory::commitMemory(size_t newBytes)
 {
-if (!reservedRegion || newBytes > reservedBytes || newBytes <= memory.memorySize)
-return false;
+	if (!reservedRegion || newBytes > reservedBytes || newBytes <= memory.memorySize)
+		return false;
 
-const size_t delta = newBytes - static_cast<size_t>(memory.memorySize);
-// The pages were reserved with no access, so the commit is a permission
-// change; the host hands back zero-filled pages, exactly as for a fresh
-// mapping (WasmAnonymousMemory.hpp).
-if (!commitAnonymous(static_cast<uint8_t*>(reservedRegion) + memory.memorySize,
-	delta))
-	return false;
+	const size_t delta = newBytes - static_cast<size_t>(memory.memorySize);
+	// The pages were reserved with no access, so the commit is a permission
+	// change; the host hands back zero-filled pages, exactly as for a fresh
+	// mapping (Euphemy/Memory/EuphVirtualMemory.hpp).
+	if (!Euph::Memory::commitAnonymous(
+			static_cast<uint8_t*>(reservedRegion) + memory.memorySize, delta))
+		return false;
 
-memory.memorySize = newBytes;
-return true;
+	memory.memorySize = newBytes;
+	return true;
 }
 
 SharedLinearMemory::SharedLinearMemory(uint64_t initialPages, uint64_t maxPages, bool is64,
@@ -242,15 +242,16 @@ bool SharedLinearMemory::growMemory(uint64_t deltaPages)
 
 bool SharedLinearMemory::discardHint(uint64_t offset, uint64_t bytes) const
 {
-// The reservation can return pages to the OS while keeping the address
-// space valid: `discardAnonymous` is `madvise(MADV_DONTNEED)` on POSIX and
-// reports false where the host has no equivalent, in which case the
-// caller's zero-fill is the specified fallback.
+	// The reservation can return pages to the OS while keeping the
+	// address space valid: `discardAnonymous` is `madvise(MADV_DONTNEED)` on
+	// POSIX and reports false where the host has no equivalent, in which
+	// case the caller's zero-fill is the specified fallback.
 	if (!reservedRegion || bytes == 0)
 		return false;
 	if (offset > memory.memorySize || bytes > memory.memorySize - offset)
 		return false;
-	return discardAnonymous(static_cast<uint8_t*>(reservedRegion) + offset,
+	return Euph::Memory::discardAnonymous(
+			static_cast<uint8_t*>(reservedRegion) + offset,
 			static_cast<size_t>(bytes));
 }
 
@@ -302,36 +303,36 @@ ReservedLinearMemory::~ReservedLinearMemory()
 bool ReservedLinearMemory::reserveMemory(size_t bytes)
 {
 	// The reservation is the core's one anonymous-memory owner: no access, no
-	// resident memory, and a base pointer that never moves (WasmAnonymousMemory.hpp;
+	// resident memory, and a base pointer that never moves (Euphemy/Memory/EuphVirtualMemory.hpp;
 	// extern/MhLib/docs/REUSE.md §3 case 3).
 	reservedBytes = bytes;
-	reservedRegion = reserveAnonymous(bytes);
+	reservedRegion = Euph::Memory::reserveAnonymous(bytes);
 	return reservedRegion != nullptr;
 }
 
 void ReservedLinearMemory::releaseMemory()
 {
 	if (!reservedRegion) return;
-	releaseAnonymous(reservedRegion, reservedBytes);
+	Euph::Memory::releaseAnonymous(reservedRegion, reservedBytes);
 	reservedRegion = nullptr;
 	reservedBytes = 0;
 }
 
 bool ReservedLinearMemory::commitMemory(size_t newBytes)
 {
-if (!reservedRegion || newBytes > reservedBytes || newBytes <= memory.memorySize)
-return false;
+	if (!reservedRegion || newBytes > reservedBytes || newBytes <= memory.memorySize)
+		return false;
 
-const size_t delta = newBytes - static_cast<size_t>(memory.memorySize);
-// The pages were reserved with no access, so the commit is a permission
-// change; the host hands back zero-filled pages, exactly as for a fresh
-// mapping (WasmAnonymousMemory.hpp).
-if (!commitAnonymous(static_cast<uint8_t*>(reservedRegion) + memory.memorySize,
-	delta))
-	return false;
+	const size_t delta = newBytes - static_cast<size_t>(memory.memorySize);
+	// The pages were reserved with no access, so the commit is a permission
+	// change; the host hands back zero-filled pages, exactly as for a fresh
+	// mapping (Euphemy/Memory/EuphVirtualMemory.hpp).
+	if (!Euph::Memory::commitAnonymous(
+			static_cast<uint8_t*>(reservedRegion) + memory.memorySize, delta))
+		return false;
 
-memory.memorySize = newBytes;
-return true;
+	memory.memorySize = newBytes;
+	return true;
 }
 
 bool ReservedLinearMemory::growMemory(uint64_t deltaPages)
@@ -353,15 +354,16 @@ bool ReservedLinearMemory::growMemory(uint64_t deltaPages)
 
 bool ReservedLinearMemory::discardHint(uint64_t offset, uint64_t bytes) const
 {
-// The reservation can return pages to the OS while keeping the address
-// space valid: `discardAnonymous` is `madvise(MADV_DONTNEED)` on POSIX and
-// reports false where the host has no equivalent, in which case the
-// caller's zero-fill is the specified fallback.
+	// The reservation can return pages to the OS while keeping the
+	// address space valid: `discardAnonymous` is `madvise(MADV_DONTNEED)` on
+	// POSIX and reports false where the host has no equivalent, in which
+	// case the caller's zero-fill is the specified fallback.
 	if (!reservedRegion || bytes == 0)
 		return false;
 	if (offset > memory.memorySize || bytes > memory.memorySize - offset)
 		return false;
-	return discardAnonymous(static_cast<uint8_t*>(reservedRegion) + offset,
+	return Euph::Memory::discardAnonymous(
+			static_cast<uint8_t*>(reservedRegion) + offset,
 			static_cast<size_t>(bytes));
 }
 

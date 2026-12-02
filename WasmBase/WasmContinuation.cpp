@@ -7,7 +7,7 @@
 #include "WasmTrap.hpp"
 #include "WasmValue.hpp"
 #include "WasmModuleInstance.hpp"
-#include "WasmAnonymousMemory.hpp"
+#include <Euphemy/Memory/EuphVirtualMemory.hpp>
 #include "WasmBackendAbi.hpp"
 #include "WasmType.hpp"
 
@@ -982,7 +982,7 @@ AWorker::~AWorker()
 	if (contextReady && (state == WorkerState::Suspended || state == WorkerState::Running))
 		safeToFree = cancelSuspended();
 	if (mapping != nullptr && safeToFree) {
-		releaseAnonymous(mapping, mappingBytes);
+		Euph::Memory::releaseAnonymous(mapping, mappingBytes);
 		mapping = nullptr;
 		if (stackReserved && store_ != nullptr)
 			store_->releaseBytes(mappingBytes, MemoryCategory::ContinuationStack);
@@ -999,7 +999,7 @@ AWorker::~AWorker()
 bool AWorker::prepareStack()
 {
 	const ContinuationBudget budget = resolvedBudget(store_);
-	const std::size_t page = anonymousPageSize();
+	const std::size_t page = Euph::Memory::anonymousPageSize();
 	if (page == 0)
 		return false;
 	std::size_t usable = std::max<std::uint32_t>(budget.stackBytes, 64 * 1024);
@@ -1011,19 +1011,19 @@ bool AWorker::prepareStack()
 	// One mapping, then its first page becomes the guard: the stack grows down
 	// into it, and a frame that runs past `stackBase` faults instead of walking
 	// into unrelated memory. `Stack` adds the kernel's `MAP_STACK` hint where the
-	// host defines it (WasmAnonymousMemory.hpp).
-	void* mapped = mapAnonymous(total, AnonymousMemoryKind::Stack);
+	// host defines it (Euphemy/Memory/EuphVirtualMemory.hpp).
+	void* mapped = Euph::Memory::mapAnonymous(total, Euph::Memory::AnonymousMappingKind::Stack);
 	if (mapped == nullptr) {
 		if (store_ != nullptr) store_->releaseBytes(total, MemoryCategory::ContinuationStack);
 		return false;
 	}
-	if (!guardAnonymous(mapped, page)) {
-		releaseAnonymous(mapped, total);
+	if (!Euph::Memory::guardAnonymous(mapped, page)) {
+		Euph::Memory::releaseAnonymous(mapped, total);
 		if (store_ != nullptr) store_->releaseBytes(total, MemoryCategory::ContinuationStack);
 		return false;
 	}
 	if (getcontext(&context) != 0) {
-		releaseAnonymous(mapped, total);
+		Euph::Memory::releaseAnonymous(mapped, total);
 		if (store_ != nullptr) store_->releaseBytes(total, MemoryCategory::ContinuationStack);
 		return false;
 	}
