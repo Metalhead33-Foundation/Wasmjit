@@ -707,9 +707,9 @@ the chunk carries, so a decoder never has to infer the kind from a name.
 | 3 | `CALI` | 6 `alias` | typed `Alias` table |
 | 4 | `CSTA` | 9 `start` | typed `Start` table |
 | — | `CMOD` | 1 `core module` | raw; a core module is a module, and its representation is `MWA-2` for modules |
-| — | `CREC` | 3 `core type` | raw; `releaseParserAst()` clears the `Subtype`s, so this kind needs the same registry accessor |
+| — | `CREC` | 3 `core type` | raw; needs the core half of the same accessor, which is not written yet |
 | 9 | `CSUB` | 4 `nested component` | a nested container, decoded recursively |
-| — | `CTYP` | 7 `type` | raw; a defined-value or function type is a `TypeId`, so this kind waits for `MWA4` |
+| — | `CTYP` | 7 `type` | raw; the component-domain accessor now exists (§11.7), so this kind is next |
 | 7 | `CCAN` | 8 `canon` | typed `Canon` table |
 | 5 | `CIMP` | 10 `import` | typed `ImportDecl` table |
 | 6 | `CEXP` | 11 `export` | typed `ComponentExport` table |
@@ -939,6 +939,33 @@ registry path of `MWA4`, and `CSUB` last.
 The typed tables are also not yet *editable* in the sense `MWA-5` needs: a layout
 record edits a module's `DEFN`/`SEGM` row, which stays stage 1. §15's evidence log
 records the slice as such rather than as a shipped format.
+
+### 11.8 The registry accessor, as built
+
+`MWA4` asked for one thing: *give me the portable definition behind a `TypeId`*.
+`TypeStore::portableComponentGraph` is that accessor for the component domain, and
+`TypeStore::internComponentGraph` is its inverse, so the property is testable at
+the registry rather than at the container:
+
+| Decision | Why |
+|---|---|
+| A `TypeId` becomes an index into the graph it travels in | the graph is dependency-ordered, every child before its parent, which is the order a type section declares them in |
+| A `StringId` becomes the text | interning a name into another store must be a decision the caller makes, not a side effect of copying |
+| A primitive stays inline, never a record | a field typed `u32` is stored as a primitive; interning it as a record would change the record's intern key and therefore its identity |
+| A resource is carried but rebuilds nominally | two resources with the same representation are different resources (TM-9), so the root's identity cannot survive a graph that contains one — the test says so instead of pretending otherwise |
+| A parser-local index is refused, not guessed | the same `u32` slot holds a local index before validation and a `TypeId` after; the accessor resolves only what it can prove |
+
+Evidence: `[typegraph]` builds the graph of every closed type in seven fixtures and
+rebuilds it, asserting `intern(graph) == type` for each one that carries no
+resource, plus four focused cases (field names, dependency order, sharing, the
+parameter/result split) and one refusal (a core type is not a component type).
+It rebuilds eleven types today, which is honest but thin: the fixture set has few
+component types of its own, so the corpus sweep is the next evidence to add.
+
+The core domain (`CREC`) still needs its own half — `CanonStorageType`,
+`CanonFieldType` and concrete `CanonHeapType`s are `TypeId`-bearing in the same
+way — and that half is what turns `CTYP`/`CREC` from "waiting on `MWA4`" into
+"waiting on a codec".
 
 ## 12. Appendix D: the three jobs, priced
 
@@ -1179,7 +1206,8 @@ the branch added, so the two are not confused:
 |---|---|
 | `env MAKE=/usr/bin/make /usr/bin/make -j16` (regenerated `WasmBase` and `Test` Makefiles first) | exit 0, no compiler errors |
 | `./Test/WasmJit '[managed-container]'` | **296 assertions in 9 cases, all passed** (stage 1 was 94 in 6; stage 2 adds the typed-kind and typed-round-trip cases) |
-| `./Test/WasmJit` | **23,707 assertions in 912 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
+| `./Test/WasmJit '[typegraph]'` | **110 assertions in 6 cases, all passed** (§11.8: four focused cases, one refusal, and the seven-fixture sweep) |
+| `./Test/WasmJit` | **23,817 assertions in 918 cases, all passed** (the baseline above was 23,881 in 903; the delta is this slice plus the corpus's own growth) |
 | `doxygen Doxyfile` | exit 0, **no warnings** |
 | `readelf -h/-S/-n` on a produced container | a real ELF64 with five sections and a `WASMJIT` note |
 

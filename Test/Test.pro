@@ -146,6 +146,7 @@ SOURCES += main.cpp \
     ProposalDocsTests.cpp \
     ComponentCorpusTests.cpp \
     ManagedContainerTests.cpp \
+    TypeGraphTests.cpp \
     LayeringTests.cpp \
     HeaderDocTests.cpp \
     SurfaceTests.cpp \

@@ -23,6 +23,7 @@ WASMJIT_VISIBLE_BEGIN
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -339,6 +340,80 @@ struct ComponentComponentPayload {
 	TypeSpan declarations;
 };
 
+//! One child slot of a portable record: absent, an inline primitive, or a record.
+/** \brief How one child type of a portable record is named. */
+struct PortableChild {
+	//! Which way the slot is filled.
+	enum class Kind : uint8_t {
+		Absent, //!< The payload carries no child here (an empty result arm, a payloadless case).
+		Primitive, //!< An inline primitive value type, which has no record of its own.
+		Record //!< An index into the graph's record list.
+	};
+	//! Which way the slot is filled.
+	Kind kind = Kind::Absent;
+	//! The primitive, when `kind` is `Primitive`.
+	PrimitiveValueType primitive = PrimitiveValueType::Invalid;
+	//! The graph index, when `kind` is `Record`.
+	uint32_t index = 0;
+};
+
+//! A component type record with no store-local identity.
+//!
+//! This is the portable half of `MWA4`: everything a packer needs to carry a
+//! type, and nothing that only means something inside one `TypeStore`. A
+//! `TypeId` becomes an index into the graph that carries the record, a
+//! `StringId` becomes the text, and a primitive stays inline because interning
+//! it as a record would change the record's structural identity.
+/** \brief Identity-free copy of one component type record. */
+struct PortableComponentType {
+	//! The record's kind; always one of the `TypeKind::Component*` enumerators.
+	TypeKind kind = TypeKind::ComponentPrimitive;
+	//! The record's flag bits (a function type's `async`, for instance).
+	uint16_t flags = 0;
+	//! The primitive, for `ComponentPrimitive`; `Invalid` for every other kind.
+	PrimitiveValueType primitive = PrimitiveValueType::Invalid;
+	//! The fixed-list length, for `ComponentFixedList`; 0 otherwise.
+	uint32_t length = 0;
+	//! Child slots in payload order.
+	//!
+	//! The order is the kind's own: record fields, variant cases, list element,
+	//! tuple elements, `result` ok then error, `map` key then value,
+	//! `func` parameters then results, component/instance declarations.
+	//! `flags`/`enum` have no children — their payload is labels only.
+	std::vector<PortableChild> children;
+	//! Names in payload order: field, case, label, parameter or declaration names.
+	//!
+	//! One entry per child for the kinds that name their children, except that a
+	//! function type's result slots are unnamed and carry an empty string. For
+	//! `flags`/`enum` the vector holds the labels, so it is longer than
+	//! `children` (which is empty).
+	std::vector<std::string> names;
+	//! Declaration sorts, parallel to `names`, for component/instance types.
+	std::vector<uint16_t> sorts;
+	//! Declaration core sorts, parallel to `names`, for component/instance types.
+	std::vector<uint16_t> coreSorts;
+	//! How many of `children` are a function type's parameters.
+	//!
+	//! A function's parameters and results share the child list, so the split has
+	//! to travel with the record. Zero for every other kind.
+	uint32_t paramCount = 0;
+	//! The core representation of a resource.
+	ValueType representation{};
+	//! The destructor function index of a resource.
+	uint32_t destructor = 0;
+	//! True when `destructor` is meaningful.
+	bool hasDestructor = false;
+	//! True for an abstract `sub resource` import.
+	bool abstract = false;
+};
+
+//! Records in dependency order: every child precedes its parent, root last.
+/** \brief A component type graph with the requested type as its last record. */
+struct PortableComponentGraph {
+	//! The records; `records.back()` is the type the graph was built from.
+	std::vector<PortableComponentType> records;
+};
+
 class TypeStore;
 
 //! A view over a core record in the store, or over a temporary core record
@@ -521,6 +596,38 @@ public:
 	/** \brief Creates a read-only view of a component type record. \param id Canonical component TypeId. \return Component type view. */
 	ComponentTypeView componentType(TypeId id) const;
 
+	/** \brief Copies the records reachable from a component type into an identity-free graph.
+	 *
+	 * The graph is the portable form of `MWA4`: `TypeId`s become graph indices and
+	 * `StringId`s become text, so a packer can carry the type without carrying the
+	 * store. Records are emitted in dependency order, `graph.records.back()` being
+	 * `type` itself, which is the order a type section declares them in.
+	 *
+	 * A record with no closed identity is refused rather than guessed: a
+	 * parser-local index (a `ComponentValueType` of kind `TypeIndex`) and a
+	 * resource reference that does not name a component record both make the call
+	 * fail.
+	 *
+	 * \param type Canonical component type.
+	 * \param graph Receives the graph; cleared first.
+	 * \return True when the whole graph was built; false for a core type, an
+	 * unportable record, or a cycle.
+	 */
+	bool portableComponentGraph(TypeId type, PortableComponentGraph& graph) const;
+
+	/** \brief Rebuilds a portable graph and returns the root's identity.
+	 *
+	 * Every record is interned through the same adders the validator uses, so a
+	 * graph round-trips to the identity it was built from. The one exception is
+	 * nominal: a resource record is never interned (two resources with the same
+	 * representation are different resources), so a graph containing one rebuilds
+	 * structurally and comes back with a fresh resource identity.
+	 *
+	 * \param graph Records in dependency order, as `portableComponentGraph` emits them.
+	 * \return The rebuilt root `TypeId`, or `kNone` when a record is malformed.
+	 */
+	TypeId internComponentGraph(const PortableComponentGraph& graph);
+
 	//! Open component/value/func schemes. `key` is the alpha-normalized
 	//! structural key produced by the validator; parameters are placeholders.
 	/** \brief Interns an alpha-normalized open type scheme. \param key Canonical structural scheme key. \param parameterCount Number of abstract parameters. \return Stable SchemeId. */
@@ -624,6 +731,14 @@ public:
 private:
 	friend class CoreTypeView;
 	friend class ComponentTypeView;
+	//! Appends one record and its reachable children; `index` receives its slot.
+	bool collectPortable(TypeId id, uint32_t& index,
+			std::unordered_map<uint32_t, uint32_t>& done,
+			std::unordered_set<uint32_t>& active, PortableComponentGraph& graph) const;
+	//! Fills one portable record, recursing for the children it names.
+	bool describePortable(TypeId id, PortableComponentType& record,
+			std::unordered_map<uint32_t, uint32_t>& done,
+			std::unordered_set<uint32_t>& active, PortableComponentGraph& graph) const;
 	//! Appends one component record and returns its fresh `TypeId`.
 	TypeId addComponentRecord(TypeKind kind, uint16_t flags, uint32_t payload);
 

@@ -865,6 +865,414 @@ TypeId TypeStore::addComponentComponent(std::span<const ComponentDeclRecord> dec
 	return internable ? internComponent(std::move(key), create) : create();
 }
 
+bool TypeStore::portableComponentGraph(TypeId type, PortableComponentGraph& graph) const
+{
+	graph.records.clear();
+	std::unordered_map<uint32_t, uint32_t> done;
+	std::unordered_set<uint32_t> active;
+	uint32_t index = 0;
+	if (!collectPortable(type, index, done, active, graph)) {
+		graph.records.clear();
+		return false;
+	}
+	return true;
+}
+
+bool TypeStore::collectPortable(TypeId id, uint32_t& index,
+		std::unordered_map<uint32_t, uint32_t>& done,
+		std::unordered_set<uint32_t>& active, PortableComponentGraph& graph) const
+{
+	if (id.isNone() || id.value >= records_.size() || isCoreType(id))
+		return false;
+	const auto known = done.find(id.value);
+	if (known != done.end()) {
+		index = known->second;
+		return true;
+	}
+	// A graph is an ordered list, so it cannot express a cycle. A component type
+	// section cannot produce one either: a definition precedes its uses, and an
+	// alias cannot point forward.
+	if (!active.insert(id.value).second)
+		return false;
+	PortableComponentType record;
+	if (!describePortable(id, record, done, active, graph)) {
+		active.erase(id.value);
+		return false;
+	}
+	active.erase(id.value);
+	index = static_cast<uint32_t>(graph.records.size());
+	graph.records.push_back(std::move(record));
+	done.emplace(id.value, index);
+	return true;
+}
+
+bool TypeStore::describePortable(TypeId id, PortableComponentType& out,
+		std::unordered_map<uint32_t, uint32_t>& done,
+		std::unordered_set<uint32_t>& active, PortableComponentGraph& graph) const
+{
+	const TypeRecord& stored = record(id);
+	out.kind = stored.kind;
+	out.flags = stored.flags;
+
+	// One child slot: an absent payload, an inline primitive, or a record that
+	// the graph carries. Anything else has no portable spelling.
+	const auto slot = [&](ComponentValueType value, bool present) -> bool {
+		PortableChild child;
+		if (present) {
+			switch (value.kind) {
+			case ComponentValueType::Kind::Primitive:
+				child.kind = PortableChild::Kind::Primitive;
+				child.primitive = value.primitive;
+				break;
+			case ComponentValueType::Kind::TypeId: {
+				uint32_t index = 0;
+				if (!collectPortable(TypeId{value.typeIndex}, index, done, active, graph))
+					return false;
+				child.kind = PortableChild::Kind::Record;
+				child.index = index;
+				break;
+			}
+			default:
+				// A parser-local index means nothing outside one component.
+				return false;
+			}
+		}
+		out.children.push_back(child);
+		return true;
+	};
+	const auto namedSlot = [&](StringId name, ComponentValueType value,
+			bool present) -> bool {
+		out.names.emplace_back(string(name));
+		return slot(value, present);
+	};
+
+	switch (stored.kind) {
+	case TypeKind::ComponentPrimitive:
+		out.primitive = static_cast<PrimitiveValueType>(stored.payload);
+		return true;
+	case TypeKind::ComponentRecord: {
+		const ComponentRecordPayload& payload = componentRecords_[stored.payload];
+		for (const ComponentField& field : spanOf(componentFields_, payload.fields))
+			if (!namedSlot(field.name, field.type, true))
+				return false;
+		return true;
+	}
+	case TypeKind::ComponentVariant: {
+		const ComponentVariantPayload& payload = componentVariants_[stored.payload];
+		for (const ComponentCase& item : spanOf(componentCases_, payload.cases))
+			if (!namedSlot(item.label, item.type, item.hasType))
+				return false;
+		return true;
+	}
+	case TypeKind::ComponentList:
+	case TypeKind::ComponentFixedList: {
+		const ComponentListPayload& payload = componentLists_[stored.payload];
+		out.length = payload.fixedLength;
+		return slot(payload.element, true);
+	}
+	case TypeKind::ComponentTuple: {
+		const ComponentTuplePayload& payload = componentTuples_[stored.payload];
+		for (const ComponentValueType& element : spanOf(componentValues_, payload.elements))
+			if (!slot(element, true))
+				return false;
+		return true;
+	}
+	case TypeKind::ComponentFlags:
+	case TypeKind::ComponentEnum: {
+		const ComponentLabelPayload& payload = componentLabelLists_[stored.payload];
+		for (const StringId label : spanOf(componentLabels_, payload.labels))
+			out.names.emplace_back(string(label));
+		return true;
+	}
+	case TypeKind::ComponentOption:
+		return slot(componentOptions_[stored.payload].element, true);
+	case TypeKind::ComponentResult: {
+		const ComponentResultPayload& payload = componentResultPayloads_[stored.payload];
+		return slot(payload.ok, payload.hasOk) && slot(payload.error, payload.hasError);
+	}
+	case TypeKind::ComponentOwn:
+	case TypeKind::ComponentBorrow: {
+		// A canonical store keeps the resource's TypeId in this slot; a
+		// parser-time index is not an identity and is refused, not guessed.
+		uint32_t index = 0;
+		if (!collectPortable(TypeId{componentTypeRefs_[stored.payload]}, index,
+				done, active, graph))
+			return false;
+		PortableChild child;
+		child.kind = PortableChild::Kind::Record;
+		child.index = index;
+		out.children.push_back(child);
+		return true;
+	}
+	case TypeKind::ComponentStream:
+	case TypeKind::ComponentFuture: {
+		const ComponentStreamPayload& payload = componentStreams_[stored.payload];
+		return slot(payload.element, payload.hasElement);
+	}
+	case TypeKind::ComponentMap: {
+		const ComponentMapPayload& payload = componentMaps_[stored.payload];
+		return slot(payload.key, true) && slot(payload.value, true);
+	}
+	case TypeKind::ComponentFunc: {
+		const ComponentFuncPayload& payload = componentFuncs_[stored.payload];
+		for (const ComponentFuncParam& param : spanOf(componentParams_, payload.params))
+			if (!namedSlot(param.name, param.type, true))
+				return false;
+		out.paramCount = static_cast<uint32_t>(out.children.size());
+		for (const ComponentValueType& result : spanOf(componentResults_, payload.results))
+			if (!namedSlot(0, result, true))
+				return false;
+		return true;
+	}
+	case TypeKind::ComponentComponent:
+	case TypeKind::ComponentInstance: {
+		const TypeSpan declarations = stored.kind == TypeKind::ComponentComponent
+				? componentComponentPayloads_[stored.payload].declarations
+				: componentInstancePayloads_[stored.payload].declarations;
+		for (const ComponentDeclRecord& decl : spanOf(componentDeclRecords_, declarations)) {
+			out.names.emplace_back(string(decl.name));
+			out.sorts.push_back(decl.sort);
+			out.coreSorts.push_back(decl.coreSort);
+			PortableChild child;
+			if (!decl.type.isNone()) {
+				uint32_t index = 0;
+				if (!collectPortable(decl.type, index, done, active, graph))
+					return false;
+				child.kind = PortableChild::Kind::Record;
+				child.index = index;
+			}
+			out.children.push_back(child);
+		}
+		return true;
+	}
+	case TypeKind::ComponentResource: {
+		const ComponentResourcePayload& payload = componentResources_[stored.payload];
+		out.representation = payload.rep;
+		out.destructor = payload.destructor;
+		out.hasDestructor = payload.hasDestructor;
+		out.abstract = payload.abstract;
+		return true;
+	}
+	default:
+		// A core record is not a component type; `CREC` will need its own half.
+		return false;
+	}
+}
+
+TypeId TypeStore::internComponentGraph(const PortableComponentGraph& graph)
+{
+	std::vector<TypeId> built;
+	built.reserve(graph.records.size());
+
+	const auto nameAt = [](const PortableComponentType& record,
+			std::size_t at) -> std::string_view {
+		return at < record.names.size() ? std::string_view(record.names[at])
+				: std::string_view{};
+	};
+	// A child slot becomes a value type: the identity already built for it, or
+	// the primitive it carries inline. An absent slot keeps the parser's
+	// deterministic default, which is what the intern key was computed from.
+	const auto valueAt = [&](const PortableComponentType& record, std::size_t at,
+			bool& ok) -> ComponentValueType {
+		ComponentValueType out;
+		if (at >= record.children.size()) {
+			ok = false;
+			return out;
+		}
+		switch (record.children[at].kind) {
+		case PortableChild::Kind::Absent:
+			return out;
+		case PortableChild::Kind::Primitive:
+			out.kind = ComponentValueType::Kind::Primitive;
+			out.primitive = record.children[at].primitive;
+			return out;
+		case PortableChild::Kind::Record:
+			if (record.children[at].index >= built.size()) {
+				ok = false;
+				return out;
+			}
+			out.kind = ComponentValueType::Kind::TypeId;
+			out.typeIndex = built[record.children[at].index].value;
+			return out;
+		}
+		ok = false;
+		return out;
+	};
+
+	for (const PortableComponentType& record : graph.records) {
+		bool ok = true;
+		switch (record.kind) {
+		case TypeKind::ComponentPrimitive:
+			built.push_back(addComponentPrimitive(record.primitive));
+			break;
+		case TypeKind::ComponentRecord: {
+			std::vector<ComponentField> fields;
+			fields.reserve(record.children.size());
+			for (std::size_t i = 0; i < record.children.size() && ok; ++i) {
+				ComponentField field;
+				field.name = internString(nameAt(record, i));
+				field.type = valueAt(record, i, ok);
+				fields.push_back(field);
+			}
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentRecord(fields));
+			break;
+		}
+		case TypeKind::ComponentVariant: {
+			std::vector<ComponentCase> cases;
+			cases.reserve(record.children.size());
+			for (std::size_t i = 0; i < record.children.size() && ok; ++i) {
+				ComponentCase item;
+				item.label = internString(nameAt(record, i));
+				item.hasType = record.children[i].kind != PortableChild::Kind::Absent;
+				item.type = valueAt(record, i, ok);
+				cases.push_back(item);
+			}
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentVariant(cases));
+			break;
+		}
+		case TypeKind::ComponentList: {
+			const ComponentValueType element = valueAt(record, 0, ok);
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentList(element));
+			break;
+		}
+		case TypeKind::ComponentFixedList: {
+			const ComponentValueType element = valueAt(record, 0, ok);
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentFixedList(element, record.length));
+			break;
+		}
+		case TypeKind::ComponentTuple: {
+			std::vector<ComponentValueType> elements;
+			elements.reserve(record.children.size());
+			for (std::size_t i = 0; i < record.children.size() && ok; ++i)
+				elements.push_back(valueAt(record, i, ok));
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentTuple(elements));
+			break;
+		}
+		case TypeKind::ComponentFlags:
+		case TypeKind::ComponentEnum: {
+			std::vector<StringId> labels;
+			labels.reserve(record.names.size());
+			for (const std::string& label : record.names)
+				labels.push_back(internString(label));
+			built.push_back(addComponentLabels(record.kind, labels));
+			break;
+		}
+		case TypeKind::ComponentOption: {
+			const ComponentValueType element = valueAt(record, 0, ok);
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentOption(element));
+			break;
+		}
+		case TypeKind::ComponentResult: {
+			const ComponentValueType okValue = valueAt(record, 0, ok);
+			const ComponentValueType errorValue = valueAt(record, 1, ok);
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			const bool hasOk = record.children[0].kind != PortableChild::Kind::Absent;
+			const bool hasError = record.children[1].kind != PortableChild::Kind::Absent;
+			built.push_back(addComponentResult(okValue, errorValue, hasOk, hasError));
+			break;
+		}
+
+		case TypeKind::ComponentOwn:
+		case TypeKind::ComponentBorrow: {
+			if (record.children.empty()
+					|| record.children[0].kind != PortableChild::Kind::Record
+					|| record.children[0].index >= built.size())
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentTypeRefCanonical(record.kind,
+					built[record.children[0].index]));
+			break;
+		}
+		case TypeKind::ComponentStream:
+		case TypeKind::ComponentFuture: {
+			const ComponentValueType element = valueAt(record, 0, ok);
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			const bool hasElement = record.children[0].kind != PortableChild::Kind::Absent;
+			built.push_back(addComponentStream(record.kind, element, hasElement));
+			break;
+		}
+		case TypeKind::ComponentMap: {
+			const ComponentValueType key = valueAt(record, 0, ok);
+			const ComponentValueType mapped = valueAt(record, 1, ok);
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentMap(key, mapped));
+			break;
+		}
+		case TypeKind::ComponentFunc: {
+			if (record.paramCount > record.children.size())
+				return TypeId{TypeId::kNone};
+			std::vector<ComponentFuncParam> params;
+			params.reserve(record.paramCount);
+			for (std::size_t i = 0; i < record.paramCount && ok; ++i) {
+				ComponentFuncParam param;
+				param.name = internString(nameAt(record, i));
+				param.type = valueAt(record, i, ok);
+				params.push_back(param);
+			}
+			std::vector<ComponentValueType> results;
+			results.reserve(record.children.size() - record.paramCount);
+			for (std::size_t i = record.paramCount; i < record.children.size() && ok; ++i)
+				results.push_back(valueAt(record, i, ok));
+			if (!ok)
+				return TypeId{TypeId::kNone};
+			built.push_back(addComponentFunc(params, results,
+					(record.flags & TypeFlagAsync) != 0));
+			break;
+		}
+		case TypeKind::ComponentComponent:
+		case TypeKind::ComponentInstance: {
+			std::vector<ComponentDeclRecord> declarations;
+			declarations.reserve(record.children.size());
+			for (std::size_t i = 0; i < record.children.size(); ++i) {
+				ComponentDeclRecord decl;
+				decl.name = internString(nameAt(record, i));
+				decl.sort = i < record.sorts.size() ? record.sorts[i] : 0;
+				decl.coreSort = i < record.coreSorts.size() ? record.coreSorts[i] : 0;
+				if (record.children[i].kind == PortableChild::Kind::Record) {
+					if (record.children[i].index >= built.size())
+						return TypeId{TypeId::kNone};
+					decl.type = built[record.children[i].index];
+				}
+				declarations.push_back(decl);
+			}
+			built.push_back(record.kind == TypeKind::ComponentComponent
+					? addComponentComponent(declarations)
+					: addComponentInstance(declarations));
+			break;
+		}
+		case TypeKind::ComponentResource: {
+			ComponentResourcePayload payload;
+			payload.rep = record.representation;
+			payload.destructor = record.destructor;
+			payload.hasDestructor = record.hasDestructor;
+			payload.abstract = record.abstract;
+			built.push_back(addComponentResource(payload));
+			break;
+		}
+		default:
+			// A core record needs the `CREC` half, which does not exist yet.
+			return TypeId{TypeId::kNone};
+		}
+	}
+	if (built.empty())
+		return TypeId{TypeId::kNone};
+	return built.back();
+}
+
 const CanonicalAbiSignature* TypeStore::canonicalAbi(TypeId type,
 		const CanonicalAbiOptions& options) const
 {
